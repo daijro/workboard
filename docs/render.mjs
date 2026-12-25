@@ -210,7 +210,7 @@ export function handbook({name,docs,repos,decisions=[]},root='',brand='Work Boar
   // Answers are typed on the board, so they appear as literal text and never as Markdown.
   const literal = text => text.replace(/\s+/g,' ').replace(/[!-/:-@[-`{-~]/g,'\\$&')
   const shared = decisions.filter(d => !forbidden.test(d.title+' '+d.text))
-  if (shared.length) files.push({file:'decisions.md',raw:`---\nlabel: Decisions\ngroup: History\norder: ${files.length}\n---\n# Decisions\n\n`+
+  if (shared.length) files.push({file:'decisions.md',raw:`---\nlabel: Decisions\ngroup: History\nicon: file\norder: ${files.length}\n---\n# Decisions\n\n`+
     shared.toReversed().map(d=>`## ${literal(d.title)}\n\n${literal(d.text)}\n\n${literal(d.person)} · ${new Date(d.at).toISOString().slice(0,10)}`).join('\n\n')})
   return buildSite(files,{name,footer:[...new Set([brand,name])].join(' · '),base:root+'docs/_board/'})
 }
