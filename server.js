@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
 import { tools, check, Refused, expire, run, view } from './board.js'
-import { handbook, renderPage, searchIndex } from './docs/render.mjs'
+import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 
 async function mcp(req, res, dispatch, payload) {
@@ -52,14 +52,23 @@ const assets = {
 export function serve({file=':memory:',shared}={}) {
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, state TEXT NOT NULL)')
+  db.exec('CREATE TABLE IF NOT EXISTS pages (path TEXT, route TEXT, meta TEXT, html TEXT, body TEXT, PRIMARY KEY(path,route)); CREATE TABLE IF NOT EXISTS indexes (path TEXT PRIMARY KEY, data TEXT)')
+  const brand = shared?.brand || 'Work Board'
+  check(/^[\w .-]{1,64}$/.test(brand))
   if (shared) check(shared.projects && /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(shared.issuer))
   const projects = shared?.projects ?? {'/orchard/skyline/':example(),'/grove/dawn/':{
     name:'Dawn',people:[],items:[],activity:[],agents:[],docs:[],drafts:[],repos:{D:{needs:[]}}
   }}
   const keys = shared && createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer))
+  const audiences = new Map()
   for (const [path,config] of Object.entries(projects)) {
     check(/^\/[a-z0-9-]+\/[a-z0-9-]+\/$/.test(path))
-    if (shared) check(config.audience && shared.origin.startsWith('https://'))
+    if (shared) {
+      check(typeof config.audience === 'string' && config.audience && shared.origin.startsWith('https://'))
+      const org = path.split('/')[1]
+      check(!audiences.has(config.audience) || audiences.get(config.audience) === org,'Separate organisations need separate audiences')
+      audiences.set(config.audience,org)
+    }
     for (const repo of Object.values(config.repos)) {
       check(repo.needs.every(dep => Object.hasOwn(config.repos,dep)))
       check(!repo.github || /^[\w.-]+\/[\w.-]+$/.test(repo.github))
@@ -104,23 +113,26 @@ export function serve({file=':memory:',shared}={}) {
       if (!shared) check(['127.0.0.1','localhost'].some(h => req.headers.host === h + ':' + port))
       const origin = shared?.origin || 'http://' + req.headers.host
       check(!req.headers.origin || req.headers.origin === origin)
-      if (req.url === '/' && !shared) return res.writeHead(302,{Location:'/orchard/skyline/'}).end()
-      const [,path,route] = req.url.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)((?:docs\/)?[a-z0-9.-]*)$/) || []
+      const home = shared ? shared.home : '/orchard/skyline/'
+      if (home && (req.url === '/' || req.url.startsWith('/docs/'))) {
+        check(Object.hasOwn(projects,home))
+        return res.writeHead(302,{Location:home+req.url.slice(1)}).end()
+      }
+      const [,path,route] = req.url.split('?')[0].match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)(docs\/[\w./-]*|[a-z0-9.-]*)$/) || []
       check(path && Object.hasOwn(projects,path))
       let subject, expires
-      if (shared) {
+      if (shared && route !== 'mcp') {
         const {payload} = await jwtVerify(req.headers['cf-access-jwt-assertion'],keys,{
           audience:projects[path].audience,issuer:shared.issuer,algorithms:['RS256'],requiredClaims:['exp']
         })
         expires = payload.exp * 1000
-        if (route !== 'mcp') {
-          check(payload.sub && payload.email)
-          subject = payload.sub
-        }
+        check(payload.sub && payload.email)
+        subject = payload.sub
       }
       if (Object.hasOwn(assets,route)) {
         const [file,mime] = assets[route]
-        return res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'}).end(readFileSync(file))
+        const content = route ? readFileSync(file) : readFileSync(file,'utf8').replaceAll('Work Board',brand)
+        return res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'}).end(content)
       }
       const isMcp = route === 'mcp'
       if (req.method === 'POST' && route === 'logout') {
@@ -139,21 +151,45 @@ export function serve({file=':memory:',shared}={}) {
         if (p.people.includes(person) && (!shared || p.members.some(m => m.person === person && m.subject === subject)))
           return web(person)
       }
-      if (!transact(path,identity)) return res.writeHead(401).end()
+      if (!transact(path,identity)) {
+        if (route.startsWith('docs/') && req.headers.accept?.includes('text/html'))
+          return res.writeHead(302,{Location:path+'?next='+encodeURIComponent(route)}).end()
+        return res.writeHead(401).end()
+      }
       const dispatch = (name,args) => transact(path,p => {
         const me = identity(p)
         check(me && (!expires || expires > Date.now()))
-        if (isMcp) return run(p,me,name,args)
+        if (isMcp && name === 'read_doc') {
+          const row = db.prepare('SELECT substr(body,?,16000) AS text, length(body) AS size FROM pages WHERE path=? AND route=?').get((args.offset||0)+1,path,args.route)
+          check(row)
+          return row
+        }
+        if (isMcp) {
+          const result = run(p,me,name,args)
+          if (name === 'docs') result.pages = db.prepare("SELECT route, json_extract(meta,'$.title') AS title FROM pages WHERE path=?").all(path)
+          return result
+        }
         const result = human(p,me,name,args)
-        if (name === 'board') result.local = !shared
+        if (name === 'board') Object.assign(result,{local:!shared,brand})
         return result
       })
       if (req.method === 'GET' && route.startsWith('docs/')) {
-        const site = handbook({name:projects[path].name,...dispatch('docs',{})})
-        if (route === 'docs/search.json') return res.writeHead(200,{'Content-Type':'application/json'}).end(searchIndex(site))
-        const page = site.pages.find(p => p.route === './'+route.slice(5))
+        const site = handbook({name:projects[path].name,...dispatch('docs',{})},path,brand)
+        if (route === 'docs/search.json') {
+          const extra = db.prepare('SELECT data FROM indexes WHERE path=?').get(path)
+          const index = searchIndex(site)
+          const data = extra ? index.slice(0,-1)+','+extra.data.slice(1) : index
+          return res.writeHead(200,{'Content-Type':'application/json'}).end(data)
+        }
+        const imported = navigation(db.prepare('SELECT meta FROM pages WHERE path=?').all(path)
+          .map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
+        const current = imported.pages.find(p => p.route === path+route)
+        if (current) current.html = db.prepare('SELECT html FROM pages WHERE path=? AND route=?').get(path,current.route).html
+        const page = current || (route === 'docs/' ? site.pages[0] : site.pages.find(p => p.route === path+route))
         check(page)
-        return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page))
+        site.pages.unshift(...imported.pages)
+        site.groups.unshift(...imported.groups)
+        return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page,path,brand))
       }
       if (req.method === 'GET' && route === 'events') {
         let last = JSON.stringify(dispatch('board',{}))
@@ -163,7 +199,7 @@ export function serve({file=':memory:',shared}={}) {
           if (expires && Date.now() >= expires) return res.end()
           const me = identity(p)
           if (!me || res.writableNeedDrain) return res.end()
-          const next = JSON.stringify({...view(p,me),local:!shared})
+          const next = JSON.stringify({...view(p,me),local:!shared,brand})
           if (next !== last) res.write('data: '+next+'\n\n')
           last = next
         }}

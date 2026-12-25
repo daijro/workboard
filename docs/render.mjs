@@ -5,7 +5,7 @@ import hljs from 'highlight.js/lib/common';
 const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const esc = text => String(text).replace(/[&<>"]/g, character => ENTITIES[character]);
 const slug = text => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
-const routeFor = file => './' + file.replace(/(?:^|\/)index\.md$/, '').replace(/\.md$/, '');
+const routeFor = file => file.replace(/(?:^|\/)index\.md$/, '').replace(/\.md$/, '');
 
 // Refuse a page that carries a key, a signed link, a private address or a personal path.
 export const forbidden = /(?:\/home\/|\/Users\/|BEGIN [\w ]*PRIVATE KEY|X-Amz-Signature|\b(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d+){2}\b)/;
@@ -20,6 +20,8 @@ function readPage({ file, raw }) {
     const split = line.indexOf(':');
     return [line.slice(0, split).trim(), line.slice(split + 1).trim()];
   }));
+  if (Object.keys(meta).some(k => !['label','order','group','icon','description','repo'].includes(k)))
+    throw new Error(file + ': unsupported metadata or restricted document');
   const body = raw.slice(front[0].length);
   const title = /^# (.+)$/m.exec(body)?.[1];
   if (!title || !meta.label || !Number.isFinite(Number(meta.order))) throw new Error(file + ': expected label, order and H1');
@@ -27,7 +29,7 @@ function readPage({ file, raw }) {
   return { ...meta, file, title, body, order: Number(meta.order), route: routeFor(file) };
 }
 
-function markdown() {
+function markdown(base) {
   const md = new MarkdownIt({ html: false }).disable('image');
   md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
     const token = tokens[index], href = token.attrGet('href');
@@ -38,7 +40,7 @@ function markdown() {
     const [file, anchor] = href.split('#');
     const dest = file ? posix.join(posix.dirname(env.file), file) : env.file;
     env.links.push({ dest, anchor });
-    token.attrSet('href', (file ? routeFor(dest) : '') + (anchor ? '#' + anchor : ''));
+    token.attrSet('href', (file ? base + routeFor(dest) : '') + (anchor ? '#' + anchor : ''));
     return renderer.renderToken(tokens, index, options);
   };
   md.renderer.rules.fence = (tokens, index) => {
@@ -75,22 +77,12 @@ function markdown() {
 }
 
 // files: [{ file: 'repositories/a.md', raw }]. A folder's index.md is the folder's own page in the sidebar.
-export function buildSite(files, { name, footer = '' }) {
+export function buildSite(files, { name, footer = '', base = './' }) {
   const read = files.map(readPage).sort((a, b) => a.order - b.order);
-  const index = dir => read.find(page => page.file === posix.join(dir, 'index.md'));
-  const childrenOf = dir => read.filter(page => page.file !== posix.join(dir, 'index.md') && parentOf(page) === dir)
-    .map(page => ({ page, icon: page.icon, ...(isFolder(page) && { folder: true, children: childrenOf(posix.dirname(page.file)) }) }));
-  const isFolder = page => page.file !== 'index.md' && page.file.endsWith('/index.md');
-  const parentOf = page => {
-    let dir = posix.dirname(isFolder(page) ? posix.dirname(page.file) : page.file);
-    while (dir !== '.' && !index(dir)) dir = posix.dirname(dir);
-    return dir;
-  };
-  const items = [...(index('.') ? [{ page: index('.'), icon: index('.').icon }] : []), ...childrenOf('.')];
-  const groups = [...Map.groupBy(items, item => item.page.group ?? '')].map(([group, items]) => ({ group, items }));
-  const flatten = ({ page, children = [] }) => [page, ...children.flatMap(flatten)];
-  const pages = groups.flatMap(group => group.items.flatMap(flatten));
-  const md = markdown();
+  for (const page of read) page.route = base + page.route
+  const {groups,pages} = navigation(read)
+  const md = markdown(base);
+
   for (const page of pages) {
     const env = { file: page.file, links: [] };
     page.html = md.render(page.body, env);
@@ -109,11 +101,11 @@ const searchBox = where => `<div class="search ${where}" role="search">
   <kbd aria-hidden="true">/</kbd>
   <div class="search-results" role="listbox" aria-label="Matching pages" id="hits-${where}" hidden></div>
 </div>`;
-const icon = name => `<svg class="oct" aria-hidden="true"><use href="../docs-icons.svg#${esc(name)}"/></svg>`;
+const icon = (name,root) => `<svg class="oct" aria-hidden="true"><use href="${root}docs-icons.svg#${esc(name)}"/></svg>`;
 
-function sidebar(groups, current) {
+function sidebar(groups, current, root) {
   function row({ page, icon: iconName, children = [], folder }) {
-    const mark = iconName ? icon(iconName) : '', here = page === current ? ' aria-current="page"' : '';
+    const mark = iconName ? icon(iconName,root) : '', here = page === current ? ' aria-current="page"' : '';
     if (!folder) return `<li><a href="${page.route}"${here}>${mark}${esc(page.label)}</a></li>`;
     const open = current.file.startsWith(posix.dirname(page.file) + '/');
     return `<li><details data-section="${esc(page.label)}"${open ? ' open' : ''}>
@@ -123,11 +115,11 @@ function sidebar(groups, current) {
   return groups.map(({ group, items }) => `${group ? `<p>${esc(group)}</p>` : ''}<ul>${items.map(row).join('')}</ul>`).join('');
 }
 
-export function renderPage(site, page) {
+export function renderPage(site, page, root, brand) {
   // Everything below a "## Engineering reference" heading folds away: one page for both reading levels.
   const split = page.headings.findIndex(heading => heading.id === 'engineering-reference');
   let body = page.html;
-  if (page.repo) body = body.replace(/<h1 [^>]+>.*?<\/h1>/, title => `<div class="repo-heading">${title}<a class="repo-link" href="https://github.com/${page.repo}" target="_blank" rel="noopener noreferrer" aria-label="GitHub · ${esc(page.title)} (opens in a new tab)">${icon('mark-github')}GitHub</a></div>`);
+  if (page.repo) body = body.replace(/<h1 [^>]+>.*?<\/h1>/, title => `<div class="repo-heading">${title}<a class="repo-link" href="https://github.com/${page.repo}" target="_blank" rel="noopener noreferrer" aria-label="GitHub · ${esc(page.title)} (opens in a new tab)">${icon('mark-github',root)}GitHub</a></div>`);
   if (split !== -1) body = body.replace(/<h2 id="engineering-reference">.*?<\/h2>/,
     '<details class="reference" id="engineering-reference"><summary>Engineering reference</summary><div class="prose">') + '</div></details>';
   const toc = page.headings.map(({ id, level, text }, index) =>
@@ -142,17 +134,17 @@ export function renderPage(site, page) {
   <meta name="color-scheme" content="dark light">
   <style>html{background:#000}html[data-theme="light"]{background:#fff}</style>
   <meta name="robots" content="noindex">
-  <script src="../theme.js"></script>
-  <link rel="stylesheet" href="../docs.css">
-  <script type="module" src="../docs.js"></script>
+  <script src="${root}theme.js"></script>
+  <link rel="stylesheet" href="${root}docs.css">
+  <script type="module" src="${root}docs.js"></script>
   <title>${esc(page.title)} · ${esc(site.name)}</title>
 ${page.description ? `  <meta name="description" content="${esc(page.description)}">\n` : ''}</head>
 <body class="docs">
 <a class="skip" href="#content">Skip to content</a>
 <header class="nav">
-  <a class="brand" href="../">← Work Board</a>
-  <a href="../#Docs">Drafts</a>
-  <button id="theme" type="button">${icon('sun')}${icon('moon')}<span>Theme</span></button>
+  <a class="brand" href="${root}">← ${esc(brand)}</a>
+  <a href="${root}#Docs">Drafts</a>
+  <button id="theme" type="button">${icon('sun',root)}${icon('moon',root)}<span>Theme</span></button>
 </header>
 ${searchBox('in-bar')}
 <div class="docs-shell">
@@ -160,8 +152,8 @@ ${searchBox('in-bar')}
     <button class="nav-toggle" type="button" aria-controls="sidenav" aria-expanded="false">Docs menu</button>
     <label class="section-picker" hidden>On this page<select aria-label="On this page"></select></label>
   </div>
-  <nav class="sidenav" id="sidenav" aria-label="Documentation">${searchBox('in-menu')}${sidebar(site.groups, page)}</nav>
-  <script src="../docs-open.js"></script>
+  <nav class="sidenav" id="sidenav" aria-label="Documentation">${searchBox('in-menu')}${sidebar(site.groups, page, root)}</nav>
+  <script src="${root}docs-open.js"></script>
   <main id="content">
     <article class="prose">
 ${body}
@@ -191,7 +183,7 @@ export const searchIndex = site => JSON.stringify(site.pages.map(page => {
 }));
 
 // Only deliberately published context enters navigation, rendering and search.
-export function handbook({name,docs,repos}) {
+export function handbook({name,docs,repos},root='',brand='Work Board') {
   const files = []
   function add(label,group,content) {
     const n = files.length
@@ -208,5 +200,22 @@ export function handbook({name,docs,repos}) {
   }
   docs.forEach((d,n)=>add((n+1)+' · '+d.author.person,'Member handoffs',
     Object.entries(headings).map(([key,label])=>'## '+label+'\n\n'+d[key]).join('\n\n')))
-  return buildSite(files,{name,footer:'Work Board · '+name})
+  return buildSite(files,{name,footer:brand+' · '+name,base:root+'docs/_board/'})
+}
+
+export function navigation(read) {
+  const index = dir => read.find(page => page.file === posix.join(dir, 'index.md'));
+  const childrenOf = dir => read.filter(page => page.file !== posix.join(dir, 'index.md') && parentOf(page) === dir)
+    .map(page => ({ page, icon: page.icon, ...(isFolder(page) && { folder: true, children: childrenOf(posix.dirname(page.file)) }) }));
+  const isFolder = page => page.file !== 'index.md' && page.file.endsWith('/index.md');
+  const parentOf = page => {
+    let dir = posix.dirname(isFolder(page) ? posix.dirname(page.file) : page.file);
+    while (dir !== '.' && !index(dir)) dir = posix.dirname(dir);
+    return dir;
+  };
+  const items = [...(index('.') ? [{ page: index('.'), icon: index('.').icon }] : []), ...childrenOf('.')];
+  const groups = [...Map.groupBy(items, item => item.page.group ?? '')].map(([group, items]) => ({ group, items }));
+  const flatten = ({ page, children = [] }) => [page, ...children.flatMap(flatten)];
+  const pages = groups.flatMap(group => group.items.flatMap(flatten));
+  return {groups,pages}
 }

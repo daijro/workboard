@@ -59,8 +59,7 @@ export async function renderDiagrams() {
       const width = graphic.viewBox.baseVal.width;
       if (!overview) graphic.style.minWidth = Math.min(695, Math.round(width * 0.85)) + 'px';
       drawing.setAttribute('aria-label', graphic.querySelector('title')?.textContent || 'Diagram');
-    } catch (error) {
-
+    } catch {
       drawing.dataset.error = 'true';
     }
   }

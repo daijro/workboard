@@ -57,10 +57,13 @@ function showLogin() {
 }
 async function connect() {
   try { board = await post('board',{}) } catch { return showLogin() }
+  const next = new URLSearchParams(location.search).get('next')
+  if (/^docs\/[\w./-]*$/.test(next) && !next.includes('..')) return location.replace(next+location.hash)
   $('#signin').hidden=true
   $('#workspace').hidden=false
   $('#org').textContent=location.pathname.split('/')[1]
   $('#project').textContent=board.name
+  $('header strong').textContent=document.title=board.brand
   $('#member').textContent=board.me.person+' · Switch'
   render()
   stream = new EventSource('events')
@@ -162,12 +165,12 @@ function render() {
   if (active.id==='search' && $('#search')) {$('#search').focus();$('#search').setSelectionRange(cursor,cursor)}
 }
 function docsPage() {
-  main.innerHTML=`<div class="reading"><div class="spread"><h1>Knowledge transfer</h1><a href="docs/">Read handbook →</a></div>
+  main.innerHTML=`<div class="reading"><div class="spread"><h1>Knowledge transfer</h1><a href="docs/_board/">Read handbook →</a></div>
     <p>Review for private information before publishing to everyone on this project.</p>
     ${button('+ Draft context','draft')}
     ${all(board.drafts,d=>`<article><small>Private draft · ${who(d.author)}</small>${entries(sections,d)}
     <div class="row">${button('Publish to project','publish',d.ref)}${button('Discard','discard',d.ref)}</div></article>`)}
-    <article><h2>Published handoffs</h2>${all(board.docs,(d,n)=>`<a class="line" href="docs/${n+7}">${who(d.author)} · ${when(d.at)}</a>`)}</article></div>`
+    <article><h2>Published handoffs</h2>${all(board.docs,(d,n)=>`<a class="line" href="docs/_board/${n+7}">${who(d.author)} · ${when(d.at)}</a>`)}</article></div>`
 }
 async function graph() {
   const {renderDiagrams} = await import('./diagrams.js')
@@ -225,7 +228,7 @@ function detail(id,refresh=false) {
     <h2>Pick up here</h2><p>${esc(i.context || i.doneWhen)}</p>
     ${hand?entries(handoff,hand):''}
     ${latest?`<p>Latest update · ${esc(latest.text)}</p>`:''}
-    <p><a href="docs/">Project docs ↗</a> · <a href="docs/3">Decisions ↗</a></p>
+    <p><a href="docs/">Project docs ↗</a> · <a href="docs/_board/3">Decisions ↗</a></p>
     <h3>Done when</h3><p>${esc(i.doneWhen)}</p>
     ${i.blockedBy.length?`<p class="bad">Blocked by ${esc(i.blockedBy.join(', '))}</p>`:''}
     ${all(i.warnings.filter(w=>!list.some(c=>c.id===w.id)),w=>`<p class="warn">Overlap on ${esc(w.paths.join(', '))} with #${w.id} ${esc(w.title)}</p>`)}

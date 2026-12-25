@@ -183,7 +183,7 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer atlas-42'}}}))
   t.after(()=>client.close())
   const call = (name,args={})=>client.callTool({name,arguments:args})
-  for (const route of ['docs/','docs/search.json','docs/3']) {
+  for (const route of ['docs/','docs/search.json','docs/_board/3']) {
     const r = await fetch(url+route,{headers:leon})
     assert.equal(r.status,200)
     assert.doesNotMatch(await r.text(),/zebra|123456/)
@@ -222,4 +222,40 @@ test('A stdio-only client reaches the same project', async t => {
   t.after(()=>client.close())
   const response = await client.callTool({name:'board',arguments:{}})
   assert.deepEqual(JSON.parse(response.content[0].text).me,scout)
+})
+
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { importDocs } from './docs/import.mjs'
+test('Repeatable scoped import, stable nested links, search and rollback', async t => {
+  const folder = mkdtempSync('./.import-')
+  const file = folder+'/project.sqlite'
+  const server = serve({file}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  const db = new DatabaseSync(file)
+  t.after(()=>{db.close();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  const url='http://127.0.0.1:'+server.address().port
+  const path='/orchard/skyline/'
+  const dir=folder+'/pages'
+  mkdirSync(dir+'/guide',{recursive:true})
+  const page = text => '---\nlabel: Notes\norder: 1\n---\n# Notes\n\n'+text
+  writeFileSync(dir+'/index.md',page('[Read](guide/log.md#history)'))
+  const log=dir+'/guide/log.md'
+  const journal='A station opened near the park. '.repeat(process.env.LARGE_DOC ? 80 : 1)+'\n\n'
+  writeFileSync(log,page('## History\n\n'+journal.repeat(process.env.LARGE_DOC ? 2050 : 1)+'OrchardOnly'))
+  assert.equal(importDocs(db,path,dir,scout),2)
+  const headers={cookie:'member=Mira'}
+  const read = async route=>(await fetch(url+route,{headers})).text()
+  assert.match(await read(path+'docs/'),/orchard\/skyline\/docs\/guide\/log#history/)
+  assert.ok((await read(path+'docs/guide/log')).includes('OrchardOnly'))
+  assert.ok((await read(path+'docs/search.json')).includes('OrchardOnly'))
+  await fetch(url+'/grove/dawn/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Mira'})})
+  for (const route of ['docs/','docs/guide/log','docs/search.json'])
+    assert.doesNotMatch(await read('/grove/dawn/'+route),/OrchardOnly/)
+  writeFileSync(log,page('## History\n\nUpdated entry'))
+  assert.equal(importDocs(db,path,dir,scout),2)
+  writeFileSync(log,page('## Missing'))
+  assert.throws(()=>importDocs(db,path,dir,scout),/unresolved/)
+  assert.match(await read(path+'docs/guide/log'),/Updated entry/)
+  assert.doesNotMatch(await read(path+'docs/search.json'),/OrchardOnly/)
 })

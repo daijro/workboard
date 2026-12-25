@@ -22,6 +22,7 @@ function revealReference(target) {
 // Rendering SVGs above a deep link changes the target's document position.
 // Restore the requested position only if the reader hasn't moved on.
 async function drawPage(scrollPosition) {
+  if (!document.querySelector('.prose input')) filterTables()
   const destination = location.href;
   const target = document.getElementById(location.hash.slice(1));
   revealReference(target);
@@ -52,9 +53,9 @@ document.addEventListener('click', async (event) => {
 });
 for (const section of $$('.sidenav details')) section.addEventListener('toggle', () => {
   try {
-    const saved = JSON.parse(localStorage.getItem('docs-open') || '{}');
+    const saved = JSON.parse(localStorage.getItem(import.meta.url+'-open') || '{}');
     saved[section.dataset.section] = section.open;
-    localStorage.setItem('docs-open', JSON.stringify(saved));
+    localStorage.setItem(import.meta.url+'-open', JSON.stringify(saved));
   } catch {  }
 });
 
@@ -145,6 +146,25 @@ document.addEventListener('toggle', event => {
 addEventListener('hashchange', () => revealReference(document.getElementById(location.hash.slice(1))));
 readToc();
 
+function filterTables() {
+  for (const table of $$('.table')) {
+    const rows = $$('tbody tr', table)
+    if (rows.length < 8) continue
+    const input = document.createElement('input')
+    input.type = 'search'
+    input.placeholder = 'Filter rows'
+    input.setAttribute('aria-label', input.placeholder)
+    input.oninput = () => {
+      const terms = input.value.toLowerCase().split(/\s+/)
+      for (const row of rows) {
+        const text = row.textContent.toLowerCase()
+        row.hidden = !terms.every(term => text.includes(term))
+      }
+    }
+    table.before(input)
+  }
+}
+
 const main = document.querySelector('main'), toc = document.querySelector('.toc');
 const pathOf = (url) => url.pathname.replace(/\/$/, '');
 const fetched = new Map();
@@ -160,7 +180,7 @@ const docsLink = (target) => {
   const link = target.closest?.('.docs-shell a[href], .search a[href]');
   if (!link || link.target || link.hasAttribute('download')) return null;
   const url = new URL(link.href);
-  return url.origin === location.origin && url.pathname.startsWith(new URL('./', location.href).pathname) ? url : null;
+  return url.origin === location.origin && url.pathname.startsWith(new URL('./docs/', import.meta.url).pathname) ? url : null;
 };
 let shown = pathOf(location), turn = 0;
 // Cache the original markup before enhancing it with filters and diagrams.
@@ -227,7 +247,7 @@ for (const type of ['pointerover', 'focusin']) document.addEventListener(type, (
 });
 
 let index;
-const load = () => (index ??= fetch('./search.json').then(response => response.json()).catch(() => {
+const load = () => (index ??= fetch(new URL('./docs/search.json',import.meta.url)).then(response => response.json()).catch(() => {
   index = undefined;
   return null;
 }));
