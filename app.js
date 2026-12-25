@@ -79,7 +79,7 @@ function showLogin() {
   $('#workspace').hidden=true
   $('#signin').hidden=false
   $('#hint').textContent=$('#login input').type==='password' ? 'Private preview · Sign in to continue.' : ['localhost','127.0.0.1'].includes(location.hostname)
-    ? 'Local sandbox · Try Mira or Leon, or enter your own name. Use invented data only.' : 'Enter your project name after signing in through Access.'
+    ? 'Local sandbox · Try Mira or Leon, or enter your own name. Use invented data only.' : 'Choose the name others will see.'
   if ($('#login input').type==='password') $('#login input').placeholder='Enter your password'
   $('#login input').focus()
 }
@@ -457,6 +457,7 @@ document.addEventListener('click',async event=>{
       return render()
     }
     if (cmd==='logout') {
+      if (board?.access) return location.assign('/cdn-cgi/access/logout')
       await fetch('logout',{method:'POST'})
       return showLogin()
     }

@@ -558,6 +558,8 @@ test('Imported pages stay closed until their owner opens them',async t=>{
   await leonSees(false)
 })
 
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose'
+import { request as rawRequest } from 'node:http'
 import { spawnSync } from 'node:child_process'
 test('The example in the docs skill is accepted, and a broken page is named',t=>{
   const folder=mkdtempSync('./.import-')
@@ -574,4 +576,59 @@ test('The example in the docs skill is accepted, and a broken page is named',t=>
   assert.equal(check().stdout.trim().split('\n').length,3)
   writeFileSync(folder+'/broken.md','# No front matter')
   assert.match(check().stderr,/broken\.md: missing front matter/)
+})
+
+test('Behind Cloudflare nothing answers without a valid pass, agents included',async t=>{
+  const path='/team/board/', issuer='https://example.cloudflareaccess.com'
+  const shared={origin:'https://board.example.org',issuer,home:path,projects:{[path]:{name:'Skyline',audience:'right',repos:{A:{needs:[]}}}}}
+  const folder=mkdtempSync('./.import-'), file=folder+'/shared.sqlite'
+  const {db}=openProjects(file,shared)
+  const state=JSON.parse(db.prepare('SELECT state FROM projects').get().state)
+  state.people=['Mira']
+  state.members=[{person:'Mira',email:'mira@example.org'}]
+  human(state,mira,'move',{id:run(state,mira,'create_task',{...work,scope:['A/zebra']}).id,stage:'In progress'})
+  const {token}=human(state,mira,'register',{agent:'Scout',thread:'one'})
+  db.prepare('UPDATE projects SET state=?').run(JSON.stringify(state))
+  db.close()
+  const {publicKey,privateKey}=await generateKeyPair('RS256'), stranger=(await generateKeyPair('RS256')).privateKey
+  const accessKeys=createLocalJWKSet({keys:[{...await exportJWK(publicKey),kid:'k',alg:'RS256'}]})
+  const pass=(claims={},{key=privateKey,aud='right',iss=issuer,exp='1h'}={})=>new SignJWT({email:'mira@example.org',...claims})
+    .setProtectedHeader({alg:'RS256',kid:'k'}).setSubject(claims.sub??'sub-mira').setAudience(aud).setIssuer(iss).setIssuedAt().setExpirationTime(exp).sign(key)
+  const server=serve({file,shared,accessKeys}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  const send=(route,{jwt,method='GET',body,headers={},host='board.example.org'}={})=>new Promise((resolve,reject)=>{
+    const req=rawRequest({port:server.address().port,host:'127.0.0.1',path:route,method,headers:{host,...(jwt&&{'cf-access-jwt-assertion':jwt}),...(body&&{'content-type':'application/json'}),...headers}},res=>{
+      let text=''
+      res.on('data',d=>{text+=d;if(route.endsWith('events'))req.destroy()}).on('close',()=>resolve({status:res.statusCode,text,location:res.headers.location})).on('error',()=>{})
+    }).on('error',e=>e.code==='ECONNRESET'||reject(e))
+    req.end(body&&JSON.stringify(body))
+  })
+  const bearer={authorization:'Bearer '+token,accept:'application/json, text/event-stream'}
+  const rpc={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'board',arguments:{}}}
+  const bad=[undefined,'nonsense',await pass({},{key:stranger}),await pass({},{aud:'other'}),await pass({},{iss:'https://evil.cloudflareaccess.com'}),await pass({},{exp:'-1m'})]
+  for (const jwt of bad) {
+    for (const route of ['/','/docs/',path,path+'app.js',path+'events',path+'docs/',path+'docs/search.json']) {
+      const answer=await send(route,{jwt})
+      assert.deepEqual([answer.status,answer.text,answer.location],[400,'Invalid request',undefined],route)
+    }
+    for (const [route,body,headers] of [['mcp',rpc,bearer],['action',{name:'board',args:{}},{cookie:'member=Mira'}],['login',{name:'Mira'}]])
+      assert.equal((await send(path+route,{jwt,method:'POST',body,headers})).status,400,route)
+    assert.equal((await send('/mcp',{jwt,method:'POST',body:rpc,headers:bearer})).status,400)
+  }
+  const mine=await pass(), other=await pass({sub:'sub-other',email:'other@example.org'}), board={name:'board',args:{}}
+  assert.equal((await send('/',{jwt:mine})).location,path)
+  assert.equal((await send(path,{jwt:mine,host:'elsewhere.example.org'})).status,400)
+  assert.equal((await send(path+'action',{jwt:mine,method:'POST',body:board,headers:{origin:'https://evil.example.org'}})).status,400)
+  assert.equal((await send(path+'action',{jwt:other,method:'POST',body:board,headers:{cookie:'member=Mira'}})).status,401)
+  assert.equal((await send(path+'login',{jwt:other,method:'POST',body:{name:'Mira'}})).status,400)
+  assert.equal(JSON.parse((await send(path+'action',{jwt:mine,method:'POST',body:board})).text).items[0].mine,true)
+  const moved=await pass({sub:'sub-late'})
+  assert.equal((await send(path+'action',{jwt:moved,method:'POST',body:board})).status,401)
+  await send(path+'login',{jwt:other,method:'POST',body:{name:'Leon'}})
+  assert.equal(JSON.parse((await send(path+'action',{jwt:other,method:'POST',body:board})).text).me.person,'Leon')
+  assert.equal((await send(path+'mcp',{jwt:mine,method:'POST',body:rpc,headers:{accept:bearer.accept}})).status,401)
+  const service=await pass({sub:'',email:undefined,common_name:'agents'})
+  assert.match((await send(path+'mcp',{jwt:service,method:'POST',body:rpc,headers:bearer})).text,/Internal zebra/)
+  assert.equal((await send(path+'action',{jwt:service,method:'POST',body:board})).status,400)
 })

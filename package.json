@@ -1,5 +1,5 @@
 {
-  "name": "work-board",
+  "name": "workboard",
   "description": "A shared task board for people who each run their own AI agents, over MCP",
   "license": "MIT",
   "private": true,

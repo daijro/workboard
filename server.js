@@ -92,16 +92,16 @@ export function openProjects(file,shared) {
 const markdown=new MarkdownIt({html:false}).disable('image')
 markdown.validateLink=url=>/^https?:\/\//i.test(url)
 
-export function serve({file=':memory:',shared,vite}={}) {
+export function serve({file=':memory:',shared,vite,accessKeys}={}) {
   const {db,projects,brand,locked}=openProjects(file,shared)
   const login=locked && lockedLogin(db)
-  const keys = shared && !locked && createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer))
+  const keys = shared && !locked && (accessKeys || createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer)))
   function webView(result) {
     for (const i of result.items) {
       if (i.progress) i.progressHtml=markdown.render(i.progress)
       if (i.context) i.contextHtml=markdown.render(i.context)
     }
-    return Object.assign(result,{local:!shared,brand})
+    return Object.assign(result,{local:!shared,access:!!keys,brand})
   }
   const load = db.prepare('SELECT state FROM projects WHERE path=?')
   const save = db.prepare('UPDATE projects SET state=? WHERE path=?')
@@ -152,25 +152,26 @@ export function serve({file=':memory:',shared,vite}={}) {
         check(openLogin || !req.headers['sec-fetch-site'] || ['none','same-origin'].includes(req.headers['sec-fetch-site']))
       }
       if (!shared) check(['127.0.0.1','localhost'].some(h => req.headers.host === h + ':' + port))
+      if (keys) check('https://' + req.headers.host === shared.origin)
       const origin = keys ? shared.origin : 'http://' + req.headers.host
       check(!req.headers.origin || req.headers.origin === origin)
       const home = shared ? shared.home : '/orchard/skyline/'
-      if (home && (req.url === '/' || req.url.startsWith('/docs/'))) {
-        check(Object.hasOwn(projects,home))
-        return res.writeHead(302,{Location:home+req.url.slice(1)}).end()
-      }
-      const routePath = home && req.url==='/mcp' ? home+'mcp' : req.url.split('?')[0]
+      const short = home && (req.url === '/' || req.url.startsWith('/docs/'))
+      const routePath = short ? home : home && req.url==='/mcp' ? home+'mcp' : req.url.split('?')[0]
       const [,path,route] = routePath.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)(docs\/[\w./-]*|[a-z0-9.-]*)$/) || []
       check(path && Object.hasOwn(projects,path))
-      let subject, expires
-      if (keys && route !== 'mcp') {
+      let subject, email, expires
+      // Cloudflare checks this too. The board refuses anything without a valid pass, so a mistake there opens nothing.
+      if (keys) {
         const {payload} = await jwtVerify(req.headers['cf-access-jwt-assertion'],keys,{
           audience:projects[path].audience,issuer:shared.issuer,algorithms:['RS256'],requiredClaims:['exp']
         })
         expires = payload.exp * 1000
-        check(payload.sub && payload.email)
+        check(route === 'mcp' || (payload.sub && payload.email))
         subject = payload.sub
+        email = payload.email?.toLowerCase()
       }
+      if (short) return res.writeHead(302,{Location:home+req.url.slice(1)}).end()
       const cookie = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
       if (locked && !['','app.js','graph.js','muuri.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
         if (route.startsWith('docs/') && req.headers.accept?.includes('text/html'))
@@ -214,7 +215,13 @@ export function serve({file=':memory:',shared,vite}={}) {
       function identity(p) {
         if (isMcp) return identify(p,req.headers.authorization,!shared)
         if (locked) return login.valid(cookie) ? web(p.people[0]) : undefined
-        if (p.people.includes(person) && (!shared || p.members.some(m => m.person === person && m.subject === subject)))
+        if (keys) {
+          // Someone moved over from a private board is known by email until their first visit.
+          const member = p.members.find(m => m.subject ? m.subject === subject : m.email && m.email === email)
+          if (member) member.subject ??= subject
+          return member && web(member.person)
+        }
+        if (p.people.includes(person))
           return web(person)
       }
       if (!isMcp && !transact(path,identity)) {
