@@ -40,6 +40,7 @@ export function importDocs(db,path,dir,actor,site=compileDocs(path,dir)) {
       insert.run(path,meta.route,JSON.stringify(meta),html,body)
     }
     db.prepare('INSERT OR REPLACE INTO indexes VALUES (?,?)').run(path,index)
+    p.privatePages = {person:actor.person,routes:site.pages.filter(page => page.confidential === 'true').map(page => page.route)}
     record(p,actor,'imported '+site.pages.length+' docs pages')
     db.prepare('UPDATE projects SET state=? WHERE path=?').run(JSON.stringify(p),path)
     if (own) db.exec('COMMIT')

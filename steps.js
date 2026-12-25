@@ -37,7 +37,7 @@ export function importSteps(p,me,args) {
     check(!['paused','blocked'].includes(step.state) || step.reason,name+' · missing reason')
     let item = numbers.get(step.number)
     if (!item) {
-      item = {id:next.items.length+1,author:me,tags:[],issues:[],assignees:[],grants:[]}
+      item = {id:next.items.length+1,author:me,tags:[],issues:[],assignees:[me.person],grants:[]}
       next.items.push(item)
       numbers.set(step.number,item)
       report.created.push(step.number)

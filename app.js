@@ -23,7 +23,17 @@ const icon = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" st
 const clock = 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 5v3.2l2 1.3'
 const marks = {Open:'M8 7.5v1',Done:'M4 8.3l2.7 2.7L12 5.5','In progress':'M6 4.5l5 3.5-5 3.5z',Blocked:clock,Paused:'M6 5v6M10 5v6',Review:'M8 4l4 4-4 4-4-4z','Needs user':'M6 6.3a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6 1M8 11.4v.2'}
 const points = i => i.points ? i.points+(i.points===1?' point':' points') : ''
-const claim = i => i.stage==='Done' ? '' : i.owner ? 'Claimed by '+i.owner.person : i.assignees.length ? 'Assigned to '+i.assignees.join(', ') : ''
+const holders = i => i.owner ? [i.owner.person] : i.assignees
+const claim = i => i.stage==='Done' ? '' : holders(i).length ? 'Claimed by '+holders(i).join(' and ') : 'Unclaimed'
+// Counts the unfinished steps: "3/10 claimed by daijro, 2/10 by Mira, 5 unclaimed".
+function claims(steps) {
+  const open=steps.filter(i=>i.stage!=='Done'), free=open.filter(i=>!holders(i).length).length, people=new Map()
+  for (const person of open.flatMap(holders)) people.set(person,(people.get(person)||0)+1)
+  if (!open.length) return ''
+  if (free===open.length) return 'All unclaimed'
+  if (!free && people.size===1) return 'Claimed by '+[...people.keys()][0]
+  return [...people].map(([person,n],k)=>`${n}/${open.length} ${k?'':'claimed '}by ${person}`).concat(free?free+' unclaimed':[]).join(', ')
+}
 const facts = list => esc(list.filter(Boolean).join(' · '))
 const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
 // A reason may say "step 26". Add that step's title, so it can be read on its own.
@@ -135,7 +145,7 @@ function setStage(id,stage,before) {
 
 function tile(i) {
   const list = parts(i.id), done = list.filter(c=>c.stage==='Done').length
-  const people = [...new Set([i,...list].filter(c=>c.owner && c.stage!=='Done').map(c=>c.owner.person))]
+  const claimed = list.length ? claims(list) : claim(i)
   const questions = [i,...list].filter(c=>c.decision)
   const overlap = i.stage==='Done' ? [] : i.warnings.filter(w=>!list.some(c=>c.id===w.id))
   const above = [steps && i.parent && item(i.parent)?.title,i.number && 'Step '+i.number,i.confidential && 'Confidential']
@@ -153,7 +163,7 @@ function tile(i) {
     ${questions.length?`<span class="why warn">Needs ${esc([...new Set(questions.map(c=>c.decisionFor===board.me.person?'you':c.decisionFor))].join(', '))}</span>`:''}
     ${overlap.length?`<span class="why warn">Overlaps ${esc(overlap.map(w=>w.title).join(', '))}</span>`:''}
     ${i.tags.length?`<span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</span>`:''}
-    ${people.length||claim(i)||i.points?`<small class="spread"><span>${people.length?'Claimed by '+esc(people.join(', ')):esc(claim(i))}</span>${points(i)}</small>`:''}
+    ${claimed||i.points?`<small class="spread"><span>${esc(claimed)}</span>${points(i)}</small>`:''}
   </button></div>`
 }
 
@@ -198,14 +208,14 @@ function drawLanes() {
 
 function boardPage() {
   const tags = [...new Set(board.items.flatMap(i=>i.tags))]
-  const lapsed = board.notices.findLast(n=>n.action==='claim expired' && item(n.id)?.stage==='Open')
+  const lapsed = board.notices.findLast(n=>n.action==='claim expired' && board.activity.findLast(a=>a.id===n.id).at===n.at)
   main.innerHTML=`<div class="bar"><h1>Board</h1>
     ${board.items.some(i=>i.group)?`<div class="switch" role="group" aria-label="Show">${button('Tasks','view','','')}${button('Steps','view','steps','')}</div>`:''}
     <div class="grow"></div>
     <input id="search" aria-label="Search work" type="search" value="${esc(search)}" placeholder="Search">
     ${tags.length?`<select id="filter" aria-label="Tag"><option value="">All tags</option>${options(tags)}</select>`:''}
     ${button('New task','new','','primary')}</div>
-    ${lapsed?`<p class="notice">An agent stopped reporting, so its claim was released. Its last progress is saved. ${button(item(lapsed.id).title,'open',lapsed.id,'ref')}</p>`:''}
+    ${lapsed?`<p class="notice">An agent stopped reporting, so its work is back with you. Its last progress is saved. ${button(item(lapsed.id).title,'open',lapsed.id,'ref')}</p>`:''}
     ${all(board.items.filter(i=>i.decision && i.decisionFor===board.me.person),i=>`<p class="notice warn">Needs your answer · ${esc(i.decision)} ${button(i.title,'open',i.id,'ref')}</p>`)}
     <div class="lanes-scroll"><div id="lanes"></div></div><div id="restricted"></div>`
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',(b.dataset.id==='steps')===steps)
@@ -320,7 +330,7 @@ function stepRow(c) {
     <span class="dot" role="img" aria-label="${esc(state(c))}">${icon(marks[state(c)])}</span>
     <div><button data-do="open" data-id="${c.id}">${esc(c.title)}</button>
       <div class="note">${why?named(why):c.progressHtml || esc(c.context)}</div></div>
-    <small>${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${esc(claim(c))}</small></li>`
+    <small>${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${facts([claim(c),c.confidential && 'Confidential'])}</small></li>`
 }
 function detail(id,refresh=false) {
   const i=item(id)
@@ -329,7 +339,7 @@ function detail(id,refresh=false) {
   const history=board.activity.filter(a=>a.id===i.id)
   const hand=history.findLast(a=>a.action==='handoff')
   const author=i.author.person===board.me.person
-  const eligible=!i.group && !i.owner && i.stage!=='Done' && !i.blockedBy.length
+  const eligible=!i.group && !i.owner && i.stage!=='Done' && !i.blockedBy.length && (!i.assignees.length || i.assignees.includes(board.me.person))
   const agents=board.agents.filter(a=>a.person===board.me.person)
   const targets=[...board.people.map(person=>({person})),...board.agents]
   const scroll=dialog.scrollTop, draft=dialog.querySelector('[name=text]')?.value || ''
@@ -340,7 +350,7 @@ function detail(id,refresh=false) {
   const pages=board.docs.filter(d=>[i,...list].some(c=>d.items.includes(c.id)))
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
-      <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && 'Confidential',claim(i),i.until && 'until '+when(i.until)])}</small></div>
+      <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && 'Confidential',list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
     ${item(i.parent)?button('← '+item(i.parent).title,'open',i.parent,'link'):''}
     ${i.context?`<p>${esc(i.context)}</p>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
@@ -353,12 +363,14 @@ function detail(id,refresh=false) {
     ${i.issues.length||i.links?.length||i.tags.length?`<div class="row">${all(i.issues,issueLink)}${all(i.links||[],l=>`<a rel="noreferrer" href="${esc(l.url)}">${esc(l.title)}</a>`)}${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</div>`:''}
     ${pages.length?`<h2>Docs</h2>${all(pages,docLink)}`:''}
     <div class="row actions">
-    ${eligible?button('Claim','claim',id,'primary'):''}
+    ${eligible?button(i.assignees.length?'Start':'Claim','claim',id,'primary'):''}
     ${i.mine?button('Post update','progress',id,'primary')+button('Finish','finish',id)+button('Hand off','handoff',id)+button('Pause or ask','hold',id):''}
+    ${!i.group && i.stage!=='Done' && holders(i).includes(board.me.person)?button('Open to others','release',id):''}
     ${author && !i.parent && !i.owner && i.stage!=='Done'?button('Add step','part',id):''}
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
+    ${author?button(i.confidential?'Make visible':'Make confidential','private',id):''}
     </div>
-    ${eligible && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
+    ${(eligible || i.mine) && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
     ${i.confidential && i.grants?`<details><summary>Who can read this</summary>
     ${all(i.grants,g=>`<div class="line">${esc(g.thread || g.person)} ${button('Remove','remove',i.grants.indexOf(g))}</div>`)}
     ${form('access','<select aria-label="Access target" name="target">'+all(targets,a=>`<option value="${esc(JSON.stringify({person:a.person,thread:a.thread}))}">${esc(a.person)} · ${esc(a.thread || 'all threads')}</option>`)+'</select>','Grant access',id)}</details>`:''}
@@ -385,7 +397,7 @@ function editor(i={},parent) {
     '<datalist id="repos">'+options(Object.keys(board.repos))+'</datalist>'+field('points','Difficulty, 1 to 10',i.id ? i.points : 3,'number','required min="1" max="10"')+
     `<details><summary>More options</summary><div class="form">${field('tags','Tags',list('tags'),'text','')}${field('assignees','Assign to · '+board.people.join(', '),list('assignees'),'text','')}`+
     field('blockers','Waits for · item numbers',list('blockers'),'text','')+field('issues','GitHub issues · repo#number',list('issues'),'text','')+
-    `<label class="row"><input type="checkbox" name="confidential" ${i.confidential?'checked disabled':''}> Confidential, others see only the title</label></div></details>`+
+    (i.id?'':'<label class="row"><input type="checkbox" name="confidential"> Confidential, others see only the title</label>')+'</div></details>'+
     (parent?`<input type="hidden" name="parent" value="${parent.id}">`:'')
   show(i.id?'Edit':parent?'Add step to '+parent.title:'New task',form(i.id?'edit_task':'create_task',text,'Save',i.id),i.id || parent?.id)
 }
@@ -416,7 +428,7 @@ document.addEventListener('submit',async event=>{
     if (args.parent) args.parent=Number(args.parent)
     for (const k of ['tags','scope','issues','assignees','blockers']) args[k]=split(args[k])
     args.blockers=args.blockers.map(Number)
-    args.confidential=el.elements.confidential.checked
+    if (el.elements.confidential) args.confidential=el.elements.confidential.checked
   }
   if (name==='draft_docs') args.items=split(args.items).map(Number)
   if (name==='hold') for (const k of ['reason','decisionFor','decision']) if (!args[k]) delete args[k]
@@ -465,6 +477,7 @@ document.addEventListener('click',async event=>{
     if (cmd==='draft') return show('New page',form('draft_docs',field('title','Title')+field('text','Everything worth keeping, in Markdown','','area','required rows="14"')+field('items','About these items · numbers, separated by commas','','text',''),'Save as draft'))
     if (cmd==='handoff') return show('Hand off for review',form(cmd,all(Object.entries(handoff),([k,v])=>field(k,v,'','area')),'Send to review',id),id)
     if (cmd==='finish') return show('Check completion','<p>'+esc(item(id).doneWhen)+'</p>'+form(cmd,field('tested','How did you verify it?','','area'),'Mark done',id),id)
+    if (cmd==='release') return show('Open to others','<p>Anyone can claim it after this. Write down everything a person or agent outside your team needs to carry on without asking you: where it stands, where the work is, how to check it and the first step.</p>'+form(cmd,field('text','What they need to know',item(id).progress,'area','required rows="8"'),'Open to others',id),id)
     if (cmd==='progress') return show('Post progress',form(cmd,field('text','What changed?','','area'),'Update and renew claim',id),id)
     if (cmd==='export'||cmd==='markdown') {
       const a=document.createElement('a')
@@ -479,6 +492,11 @@ document.addEventListener('click',async event=>{
     if (cmd==='remove') return await action('access',{id:focusId,...item(focusId).grants[id],allow:false})
     if (cmd==='publish'||cmd==='discard') {
       if (confirm(cmd==='publish'?'Share this exact draft with the project? Check it contains no confidential or private details.':'Discard this private draft?')) await action(cmd,{ref:key})
+    }
+    if (cmd==='private') {
+      const open=item(id).confidential
+      if (confirm(open?'Everyone on this project will be able to read this, with its comments and history. Continue?':
+        'Others will only see the title. Agents need access from you before they can read it, yours too. Continue?')) await action('edit_task',{id,confidential:!open})
     }
     if (cmd==='claim') await action(cmd,{id})
   } catch(e) {toast(e.message)}

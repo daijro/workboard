@@ -127,6 +127,12 @@ export function serve({file=':memory:',shared,vite}={}) {
     return result
   }
 
+  // Confidential pages belong to the person who imported them. Nobody else is told they exist.
+  const pagesFor = (path,p,me) => {
+    const hidden = p.privatePages && p.privatePages.person !== me.person ? p.privatePages.routes : []
+    return db.prepare('SELECT route, meta FROM pages WHERE path=?').all(path).filter(row => !hidden.includes(row.route))
+  }
+
   const rates = new Map()
   const server = vite?.httpServer || createServer()
   const handle = async (req,res) => {
@@ -220,12 +226,12 @@ export function serve({file=':memory:',shared,vite}={}) {
         check(me && (!expires || expires > Date.now()))
         if (isMcp && name === 'read_doc') {
           const row = db.prepare('SELECT substr(body,?,16000) AS text, length(body) AS size FROM pages WHERE path=? AND route=?').get((args.offset||0)+1,path,args.route)
-          check(row)
+          check(row && pagesFor(path,p,me).some(page => page.route === args.route))
           return row
         }
         if (isMcp) {
           const result = run(p,me,name,args)
-          if (name === 'docs') result.pages = db.prepare("SELECT route, json_extract(meta,'$.title') AS title FROM pages WHERE path=?").all(path)
+          if (name === 'docs') result.pages = pagesFor(path,p,me).map(({route,meta}) => ({route,title:JSON.parse(meta).title}))
           return result
         }
         const result = human(p,me,name,args)
@@ -237,7 +243,7 @@ export function serve({file=':memory:',shared,vite}={}) {
         const decisions = activity.filter(a => a.action === 'decision answered')
           .map(({id,text,at,actor}) => ({title:items.find(i => i.id === id).title,text,at,person:actor.person}))
         const site = handbook({name:projects[path].name,...dispatch('docs',{}),decisions},path,brand)
-        const imported = navigation(db.prepare('SELECT meta FROM pages WHERE path=?').all(path)
+        const imported = navigation(transact(path,p => pagesFor(path,p,identity(p)))
           .map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
         // The generated overview only stands in until the project has its own pages.
         if (imported.pages.length) {

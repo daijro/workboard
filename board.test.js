@@ -66,7 +66,7 @@ import { example, demoAgents } from './demo.js'
 const [scout,atlas] = demoAgents
 const mira = {person:'Mira',agent:'Web',thread:'web:Mira'}
 const other = {...atlas,thread:'another'}
-const work = {title:'Public topic',doneWhen:'Internal zebra criteria',points:7,scope:['C/zebra'],tags:['zebra']}
+const work = {title:'Public topic',context:'Internal zebra start',doneWhen:'Internal zebra criteria',points:7,scope:['C/zebra'],tags:['zebra']}
 test('Title only through reads, derived data, mutations, grants and revocation', () => {
   const p = example()
   p.agents = demoAgents
@@ -81,7 +81,7 @@ test('Title only through reads, derived data, mutations, grants and revocation',
   assert.doesNotMatch(JSON.stringify(run(p,atlas,'suggest',{})),/zebra/)
   assert.deepEqual(run(p,atlas,'claim',{id:3}).warnings,[])
   for (const [name,args] of Object.entries({claim:{},edit_task:{title:'Oops'},note:{text:'test'},
-    finish:{tested:'yes'},release:{},progress:{},handoff})) {
+    finish:{tested:'yes'},release:{text:'anyone'},progress:{},handoff})) {
     assert.throws(() => run(p,atlas,name,{...args,id}),/Unavailable/)
   }
   assert.throws(() => run(p,atlas,'create_task',{...work,blockers:[id]}),/Unavailable/)
@@ -156,7 +156,7 @@ test('Different organisations, name binding, web-only delegation and thread revo
   human(p,mira,'revoke',{thread:scout.thread})
   expire(p)
   assert.equal(identify(p,'Bearer scout-17',true),undefined)
-  assert.equal(view(p,mira).items[0].stage,'Open')
+  assert.equal(view(p,mira).items[0].owner.thread,'web:Mira')
 })
 test('Only the person can publish their draft. Context travels with the handoff.', () => {
   const p = example()
@@ -388,6 +388,10 @@ test('Step preview, repeat, dependency cycles, private export and board conflict
   steps[1].progress='Revised'
   assert.equal(apply().changed.length,1)
   const second=one.id+1
+  assert.throws(()=>run(p,atlas,'claim',{id:second}),/another member/)
+  assert.throws(()=>run(p,mira,'release',{id:second,text:'Start with the first stop'}),/when it is done/)
+  run(p,mira,'edit_task',{id:second,doneWhen:'Stops match'})
+  run(p,mira,'release',{id:second,text:'Start with the first stop'})
   assert.equal(p.activity.find(a=>a.id===second).text,'**Initial**')
   const phase=view(p,mira).items.find(i=>i.title==='Phase 0')
   assert.equal(one.parent,phase.id)
@@ -416,6 +420,7 @@ test('A person drags cards between lanes. Blocks, other claims and unfinished st
   drag(2,'Blocked',{reason:'Needs step 26'})
   assert.throws(()=>run(p,atlas,'claim',{id:2}),{message:'Blocked: Needs step 26'})
   drag(2,'Open')
+  assert.deepEqual(get(2).assignees,[])
   assert.equal(lane(get(2)),'Open')
   assert.equal(lane(get(8)),'Blocked')
   assert.throws(()=>drag(8,'In progress'),/Waiting on Validate station codes/)
@@ -453,4 +458,81 @@ test('A new name replaces the old one on claims, assignments and access',()=>{
   assert.equal(view(p,june).items.at(-1).title,work.title)
   assert.equal(identify(p,'Bearer scout-17',true).person,'June')
   assert.throws(()=>access(p,mira,{id:10,person:'Leon',allow:true}))
+})
+
+test('Making work confidential hides it at once, keeps the group honest, and only its creator can lift it',()=>{
+  const p=example()
+  const leon={...mira,person:'Leon',thread:'web:Leon'}
+  const mark=(me,confidential,id=6)=>human(p,me,'edit_task',{id,confidential})
+  run(p,atlas,'note',{id:6,text:'zebra note'})
+  run(p,atlas,'claim',{id:6})
+  assert.throws(()=>mark(leon,true),/Unavailable/)
+  mark(mira,true)
+  assert.equal(p.items[5].owner,undefined)
+  assert.throws(()=>run(p,atlas,'claim',{id:6}),/Unavailable/)
+  assert.doesNotMatch(JSON.stringify(view(p,leon)),/zebra|Round trip preserves/)
+  assert.deepEqual(view(p,leon).restricted,['Keep accented names'])
+  assert.equal(view(p,leon).items.find(i=>i.id===4).stage,'In progress')
+  assert.throws(()=>human(p,leon,'move',{id:4,stage:'Review'}),/private/)
+  assert.throws(()=>run(p,scout,'edit_task',{id:6,confidential:false}),/on the site/)
+  assert.throws(()=>mark(leon,false),/Unavailable/)
+  mark(mira,false)
+  assert.match(JSON.stringify(view(p,leon)),/zebra note/)
+  run(p,atlas,'finish',{id:5,tested:'ok'})
+  mark(mira,true,5)
+  assert.equal(view(p,leon).items.find(i=>i.id===4).stage,'Checklist')
+})
+test('A confidential page is missing for everyone but its importer and their agents',async t=>{
+  const folder=mkdtempSync('./.import-'), file=folder+'/project.sqlite', path='/orchard/skyline/'
+  const server=serve({file}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  const db=new DatabaseSync(file)
+  t.after(()=>{db.close();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  mkdirSync(folder+'/pages')
+  const page=(name,flag,text)=>writeFileSync(folder+'/pages/'+name,`---\nlabel: ${text}\norder: 1\n${flag}---\n# ${text}\n\n${text} body`)
+  page('index.md','','Start')
+  page('secretplan.md','confidential: true\n','Zebra')
+  importDocs(db,path,folder+'/pages',mira)
+  const url='http://127.0.0.1:'+server.address().port+path
+  const get=(route,person)=>fetch(url+route,{headers:{cookie:'member='+person}})
+  assert.match(await (await get('docs/secretplan','Mira')).text(),/Only you and your agents.*Zebra body/s)
+  assert.equal((await get('docs/secretplan','Leon')).status,400)
+  for (const route of ['docs/','docs/search.json','docs/_board/1']) assert.doesNotMatch(await (await get(route,'Leon')).text(),/zebra|secretplan/i)
+  for (const [token,allowed] of [['scout-17',true],['atlas-42',false]]) {
+    const client=new Client({name:token,version:'1'})
+    await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer '+token}}}))
+    t.after(()=>client.close())
+    const docs=await client.callTool({name:'docs',arguments:{}})
+    assert.equal(/zebra/i.test(JSON.stringify(docs)),allowed)
+    const read=await client.callTool({name:'read_doc',arguments:{route:path+'docs/secretplan'}})
+    assert.equal(!read.isError && /Zebra body/.test(JSON.stringify(read)),allowed)
+  }
+  await fetch(url+'action',{method:'POST',headers:{cookie:'member=Mira','Content-Type':'application/json'},body:JSON.stringify({name:'rename',args:{name:'June'}})})
+  assert.equal((await get('docs/secretplan','June')).status,200)
+  assert.equal((await get('docs/secretplan','Leon')).status,400)
+})
+
+test('Work stays with its person until it is explained well enough for an outsider',()=>{
+  const p=example()
+  const get=id=>view(p,mira).items.find(i=>i.id===id)
+  assert.throws(()=>run(p,scout,'create_task',{...work,context:undefined}),/what it is about/)
+  run(p,scout,'create_task',{...work,context:undefined,assignees:['Mira']})
+  human(p,mira,'move',{id:1,stage:'In progress'})
+  human(p,mira,'move',{id:1,stage:'Open'})
+  assert.deepEqual(get(1).assignees,['Mira'])
+  assert.throws(()=>run(p,atlas,'claim',{id:1}),/another member/)
+  assert.throws(()=>run(p,atlas,'release',{id:1,text:'Mine now'}),/Claim first/)
+  run(p,scout,'claim',{id:1})
+  p.items[0].until=0
+  expire(p)
+  assert.equal(get(1).owner.thread,'web:Mira')
+  assert.throws(()=>run(p,atlas,'claim',{id:1}))
+  run(p,scout,'claim',{id:1})
+  run(p,scout,'hold',{id:1,state:'Paused',reason:'Waiting for data'})
+  assert.deepEqual(get(1).assignees,['Mira'])
+  run(p,scout,'resume',{id:1,text:'Data is here'})
+  assert.throws(()=>run(p,scout,'release',{id:1}),/required/)
+  run(p,scout,'release',{id:1,text:'Stops load. Next, draw the line in A/map.'})
+  assert.equal(get(1).progress,'Stops load. Next, draw the line in A/map.')
+  assert.equal(run(p,atlas,'claim',{id:1}).stage,'In progress')
 })

@@ -21,9 +21,9 @@ function readPage({ file, raw }) {
     const split = line.indexOf(':');
     return [line.slice(0, split).trim(), line.slice(split + 1).trim()];
   }));
-  if (Object.keys(meta).some(k => !['label','order','group','icon','description','repo','search'].includes(k)))
+  if (Object.keys(meta).some(k => !['label','order','group','icon','description','repo','search','confidential'].includes(k)))
     throw new Error(file + ': unsupported metadata or restricted document');
-  if (meta.search && !['true','false'].includes(meta.search)) throw new Error('Invalid search flag')
+  if ([meta.search,meta.confidential].some(flag => flag && !['true','false'].includes(flag))) throw new Error(file + ': use true or false')
   const body = raw.slice(front[0].length);
   const title = /^# (.+)$/m.exec(body)?.[1];
   if (!title || !meta.label || !Number.isFinite(Number(meta.order))) throw new Error(file + ': expected label, order and H1');
@@ -166,7 +166,7 @@ ${searchBox('in-bar')}
   <script src="${root}docs-open.js"></script>
   <main id="content">
     <article class="prose">
-${body}
+${page.confidential === 'true' ? '<p class="private">Confidential. Only you and your agents can read this page.</p>' : ''}${body}
     </article>
     <footer>${esc(site.footer)}</footer>
     <nav class="pager" aria-label="Pages">${step(site.pages[at - 1], 'prev', 'Previous')}${step(site.pages[at + 1], 'next', 'Next')}</nav>
@@ -180,7 +180,7 @@ ${body}
 
 const plain = html => html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ')
   .replace(/&(amp|lt|gt|quot|#39);/g, (match, entity) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[entity])).replace(/\s+/g, ' ').trim();
-export const searchIndex = site => JSON.stringify(site.pages.filter(page=>page.search!=='false').map(page => {
+export const searchIndex = site => JSON.stringify(site.pages.filter(page=>page.search!=='false' && page.confidential!=='true').map(page => {
   const html = page.html.replace(/<figure[\s\S]*?<\/figure>/g, ' ').replace(/<a class="anchor"[^>]*>#<\/a>/g, '');
   const parts = html.split(/(?=<h[23] id=")/).map(plain);
   let offset = parts[0].length + 1;

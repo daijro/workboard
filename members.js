@@ -2,11 +2,11 @@ import { importSteps, exportSteps } from './steps.js'
 import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { access, check, move, record, run, view, expire } from './board.js'
+import { access, check, move, record, run, view, expire, web } from './board.js'
+export { web }
 
 const label = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/)
 const digest = value => createHash('sha256').update(value).digest('hex')
-export const web = person => ({person,agent:'Web',thread:'web:'+person})
 
 export function join(p,name,subject) {
   const person = label.parse(name)
