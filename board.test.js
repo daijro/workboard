@@ -209,3 +209,17 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   await action('access',{...args,allow:false})
   assert.ok((await call('context',{id})).isError)
 })
+
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+test('A stdio-only client reaches the same project', async t => {
+  const server = serve().listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close(); server.closeAllConnections()})
+  const client = new Client({name:'stdio',version:'1'})
+  await client.connect(new StdioClientTransport({command:process.execPath,args:['stdio.mjs'],env:{
+    BOARD_URL:'http://127.0.0.1:'+server.address().port+'/orchard/skyline/mcp',BOARD_TOKEN:scout.thread
+  }}))
+  t.after(()=>client.close())
+  const response = await client.callTool({name:'board',arguments:{}})
+  assert.deepEqual(JSON.parse(response.content[0].text).me,scout)
+})
