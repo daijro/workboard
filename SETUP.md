@@ -93,7 +93,7 @@ node stdio.mjs claim '{"id": 4}'
 
 - `claim` is one atomic step. The second agent is refused.
 - An agent reports with `progress` at least every five minutes. After 15 silent minutes the work goes back to its person.
-- A person's own claim has no timer. Their agents can take it over.
+- A person's own claim has no timer. Their agents can report on it, or take it over.
 
 **Unclaimed means anyone can pick it up without asking**
 

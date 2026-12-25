@@ -9,7 +9,7 @@ Verify board.me and the project. Read suggest and context for the assigned ID. C
 
 Call claim before work. If the person already reserved it for this exact thread (mine), confirm with progress instead. An item your own person holds by hand can be claimed as usual. A refusal means stop. Name blockers or choose another authorised item. Coordinate overlapping paths with owners using note. A clean result covers visible work only.
 
-While working, call progress with id and text every five minutes and at milestones. State changed files, evidence, problems and next steps. A lease lasts 15 minutes. Hand off before long waits if you cannot check in. Never renew an idle reservation. After silence or renewal failure, stop, re-read context and claim again before continuing.
+While working, call progress with id and text every five minutes and at milestones. State changed files, evidence, problems and next steps. A lease lasts 15 minutes. Hand off before long waits if you cannot check in. Never renew an idle reservation. If you coordinate for your person, progress with a text also updates work they hold themselves, and leaves it with them. After silence or renewal failure, stop, re-read context and claim again before continuing.
 
 Whenever your person decides something, in chat or anywhere else, call record_decision right away with what they decided, why and what it replaces. Name the item it belongs to, and a confidential item for a confidential decision. Record only their decisions, never your own choices.
 

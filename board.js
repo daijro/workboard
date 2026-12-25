@@ -36,7 +36,7 @@ export const tools = {
   claim: ['Reserve before working. Heartbeat with progress every five minutes.', target],
   hold: ['Release a claim with a manual block, pause or question for a person.',{id,state:z.enum(['Paused','Blocked','Open']),reason:body.optional(),decisionFor:line.optional(),decision:body.optional()}],
   resume: ['Clear an intentional pause or manual block. Dependencies and decisions still apply.',{id,text:body}],
-  progress: ['Renew a 15-minute claim with optional status.', { id, text: body.optional() }],
+  progress: ['Renew your 15-minute claim with optional status. Also reports on work your person holds, without taking it over.', { id, text: body.optional() }],
   note: ['Post a comment. Tag related tasks or checklist items with #123. Never copy private context across visibility boundaries.', { id, text: body }],
   handoff: ['Release into review with everything the next thread needs.', { id, ...handoff }],
   finish: ['Complete a claim after checking doneWhen.', { id, tested: body }],
@@ -419,9 +419,11 @@ export function run(p, me, name, input) {
     item.assignees = item.assignees.filter(person => person !== me.person)
     if (item.owner) clear(item, 'Open')
   } else if (!['create_task','edit_task','note','resume'].includes(name)) {
-    check(same(item.owner,me), 'Claim first')
+    const forPerson = name === 'progress' && data.text && !same(item.owner,me) &&
+      (item.owner ? item.owner.thread === 'web:'+me.person : item.stage !== 'Done' && item.assignees.includes(me.person))
+    check(forPerson || same(item.owner,me), 'Claim first')
     if (name === 'progress') {
-      item.until = until(me)
+      if (!forPerson) item.until = until(me)
       if (data.text) item.progress=data.text
     }
     if (name === 'hold') {
