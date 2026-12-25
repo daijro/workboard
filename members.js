@@ -1,3 +1,4 @@
+import { importSteps, exportSteps } from './steps.js'
 import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
@@ -29,6 +30,17 @@ export function identify(p,auth,demo) {
 }
 
 export function human(p,me,name,args) {
+  if (name === 'steps') return importSteps(p,me,args)
+  if (name === 'markdown') return exportSteps(p,me)
+  if (name === 'answer') {
+    const item = p.items[args.id-1]
+    check(view(p,me).items.some(i=>i.id===args.id) && item.decision && item.decisionFor===me.person)
+    const text = z.string().trim().min(1).max(8000).parse(args.text)
+    record(p,me,'decision answered',item,{text:item.decision+' — '+text})
+    delete item.decision
+    delete item.decisionFor
+    return {id:item.id}
+  }
   if (name === 'access') return access(p,me,args)
   if (name === 'register') {
     const {agent,thread} = z.strictObject({agent:label,thread:label}).parse(args)

@@ -81,3 +81,9 @@ article p{margin:4px 0}
 #graph .drawing{white-space:pre-wrap}
 #graph svg{max-width:100%}
 .ref{color:white;background:none;text-decoration:underline;padding:0;border:none;height:auto;line-height:inherit}
+.state{white-space:nowrap;font-size:13px;font-weight:600}
+.state:before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;margin-right:8px}
+nav .attention{color:var(--warn)}
+.reading article .ref{text-align:left;font:600 16px Sora,system-ui;text-decoration:none}
+.reading article .ref:hover{text-decoration:underline}
+.reading article{overflow-wrap:anywhere}

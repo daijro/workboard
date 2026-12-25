@@ -8,7 +8,8 @@ const slug = text => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, ''
 const routeFor = file => file.replace(/(?:^|\/)index\.md$/, '').replace(/\.md$/, '');
 
 // Refuse a page that carries a key, a signed link, a private address or a personal path.
-export const forbidden = /(?:\/home\/|\/Users\/|BEGIN [\w ]*PRIVATE KEY|X-Amz-Signature|\b(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d+){2}\b)/;
+const octet = '(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])'
+export const forbidden = new RegExp(String.raw`/home/|/Users/|BEGIN [\w ]*PRIVATE KEY|X-Amz-Signature|\b(?:10\.${octet}|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.${octet}){2}\b`, 'i')
 
 // Front matter: label and order are required; group, icon, description and repo (owner/name) are optional.
 function readPage({ file, raw }) {
@@ -20,8 +21,9 @@ function readPage({ file, raw }) {
     const split = line.indexOf(':');
     return [line.slice(0, split).trim(), line.slice(split + 1).trim()];
   }));
-  if (Object.keys(meta).some(k => !['label','order','group','icon','description','repo'].includes(k)))
+  if (Object.keys(meta).some(k => !['label','order','group','icon','description','repo','search'].includes(k)))
     throw new Error(file + ': unsupported metadata or restricted document');
+  if (meta.search && !['true','false'].includes(meta.search)) throw new Error('Invalid search flag')
   const body = raw.slice(front[0].length);
   const title = /^# (.+)$/m.exec(body)?.[1];
   if (!title || !meta.label || !Number.isFinite(Number(meta.order))) throw new Error(file + ': expected label, order and H1');
@@ -33,6 +35,7 @@ function markdown(base) {
   const md = new MarkdownIt({ html: false }).disable('image');
   md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
     const token = tokens[index], href = token.attrGet('href');
+    if (href === '/#Steps') return renderer.renderToken(tokens, index, options);
     if (/^https?:\/\//.test(href)) {
       token.attrSet('rel', 'noopener noreferrer');
       return renderer.renderToken(tokens, index, options);
@@ -104,13 +107,20 @@ const searchBox = where => `<div class="search ${where}" role="search">
 const icon = (name,root) => `<svg class="oct" aria-hidden="true"><use href="${root}docs-icons.svg#${esc(name)}"/></svg>`;
 
 function sidebar(groups, current, root) {
+  function rows(items) {
+    return items.map((item,i) => {
+      const group = item.page.group
+      const heading = group && group !== items[i-1]?.page.group ? '<li><p>'+esc(group)+'</p></li>' : ''
+      return heading+row(item)
+    }).join('')
+  }
   function row({ page, icon: iconName, children = [], folder }) {
     const mark = iconName ? icon(iconName,root) : '', here = page === current ? ' aria-current="page"' : '';
     if (!folder) return `<li><a href="${page.route}"${here}>${mark}${esc(page.label)}</a></li>`;
     const open = current.file.startsWith(posix.dirname(page.file) + '/');
     return `<li><details data-section="${esc(page.label)}"${open ? ' open' : ''}>
       <summary${here && ' class="here"'}><a href="${page.route}"${here}>${mark}${esc(page.label)}</a><span class="chev" aria-hidden="true"></span></summary>
-      <ul>${children.map(row).join('')}</ul></details></li>`;
+      <ul>${rows(children)}</ul></details></li>`;
   }
   return groups.map(({ group, items }) => `${group ? `<p>${esc(group)}</p>` : ''}<ul>${items.map(row).join('')}</ul>`).join('');
 }
@@ -170,7 +180,7 @@ ${body}
 
 const plain = html => html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ')
   .replace(/&(amp|lt|gt|quot|#39);/g, (match, entity) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[entity])).replace(/\s+/g, ' ').trim();
-export const searchIndex = site => JSON.stringify(site.pages.map(page => {
+export const searchIndex = site => JSON.stringify(site.pages.filter(page=>page.search!=='false').map(page => {
   const html = page.html.replace(/<figure[\s\S]*?<\/figure>/g, ' ').replace(/<a class="anchor"[^>]*>#<\/a>/g, '');
   const parts = html.split(/(?=<h[23] id=")/).map(plain);
   let offset = parts[0].length + 1;
@@ -214,7 +224,12 @@ export function navigation(read) {
     return dir;
   };
   const items = [...(index('.') ? [{ page: index('.'), icon: index('.').icon }] : []), ...childrenOf('.')];
-  const groups = [...Map.groupBy(items, item => item.page.group ?? '')].map(([group, items]) => ({ group, items }));
+  const groups = []
+  for (const item of items) {
+    const group = item.page.group || ''
+    if (groups.at(-1)?.group !== group) groups.push({group,items:[]})
+    groups.at(-1).items.push(item)
+  }
   const flatten = ({ page, children = [] }) => [page, ...children.flatMap(flatten)];
   const pages = groups.flatMap(group => group.items.flatMap(flatten));
   return {groups,pages}

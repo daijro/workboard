@@ -1,3 +1,6 @@
+import { lockedLogin } from './locked.js'
+import MarkdownIt from 'markdown-it'
+import { databaseFile } from './storage.js'
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
@@ -32,7 +35,7 @@ async function read(req) {
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    check(size < 128 * 1024)
+    check(size < 512 * 1024)
     chunks.push(chunk)
   }
   return JSON.parse(Buffer.concat(chunks))
@@ -49,21 +52,26 @@ const assets = {
   'mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js','text/javascript']
 }
 
-export function serve({file=':memory:',shared}={}) {
+export function openProjects(file,shared) {
+  const locked = shared?.locked === true
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, state TEXT NOT NULL)')
   db.exec('CREATE TABLE IF NOT EXISTS pages (path TEXT, route TEXT, meta TEXT, html TEXT, body TEXT, PRIMARY KEY(path,route)); CREATE TABLE IF NOT EXISTS indexes (path TEXT PRIMARY KEY, data TEXT)')
   const brand = shared?.brand || 'Work Board'
   check(/^[\w .-]{1,64}$/.test(brand))
-  if (shared) check(shared.projects && /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(shared.issuer))
+  if (locked) {
+    check(shared.home && Object.hasOwn(shared.projects,shared.home) && Object.keys(shared.projects).length===1)
+    check(typeof shared.owner==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/.test(shared.owner))
+    db.exec('CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY, salt BLOB, verifier BLOB)')
+  } else if (shared) check(shared.projects && /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(shared.issuer))
   const projects = shared?.projects ?? {'/orchard/skyline/':example(),'/grove/dawn/':{
     name:'Dawn',people:[],items:[],activity:[],agents:[],docs:[],drafts:[],repos:{D:{needs:[]}}
   }}
-  const keys = shared && createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer))
+
   const audiences = new Map()
   for (const [path,config] of Object.entries(projects)) {
     check(/^\/[a-z0-9-]+\/[a-z0-9-]+\/$/.test(path))
-    if (shared) {
+    if (shared && !locked) {
       check(typeof config.audience === 'string' && config.audience && shared.origin.startsWith('https://'))
       const org = path.split('/')[1]
       check(!audiences.has(config.audience) || audiences.get(config.audience) === org,'Separate organisations need separate audiences')
@@ -73,8 +81,22 @@ export function serve({file=':memory:',shared}={}) {
       check(repo.needs.every(dep => Object.hasOwn(config.repos,dep)))
       check(!repo.github || /^[\w.-]+\/[\w.-]+$/.test(repo.github))
     }
-    const state = shared ? {name:config.name,repos:config.repos,members:[],people:[],agents:[],items:[],activity:[],docs:[],drafts:[]} : config
+    const state = shared ? {name:config.name,repos:config.repos,members:[],people:locked?[shared.owner]:[],agents:[],items:[],activity:[],docs:[],drafts:[]} : config
     db.prepare('INSERT OR IGNORE INTO projects VALUES (?,?)').run(path,JSON.stringify(state))
+  }
+  return {db,projects,brand,locked}
+}
+
+const markdown=new MarkdownIt({html:false}).disable('image')
+markdown.validateLink=url=>/^https?:\/\//i.test(url)
+
+export function serve({file=':memory:',shared,vite}={}) {
+  const {db,projects,brand,locked}=openProjects(file,shared)
+  const login=locked && lockedLogin(db)
+  const keys = shared && !locked && createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer))
+  function webView(result) {
+    for (const i of result.items) if (i.progress) i.progressHtml=markdown.render(i.progress)
+    return Object.assign(result,{local:!shared,brand})
   }
   const load = db.prepare('SELECT state FROM projects WHERE path=?')
   const save = db.prepare('UPDATE projects SET state=? WHERE path=?')
@@ -103,25 +125,32 @@ export function serve({file=':memory:',shared}={}) {
     return result
   }
 
-  const server = createServer(async (req,res) => {
+  const rates = new Map()
+  const server = vite?.httpServer || createServer()
+  const handle = async (req,res) => {
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
     try {
       const port = server.address().port
+      if (locked) {
+        check(req.headers.host==='127.0.0.1:'+port)
+        check(!req.headers['sec-fetch-site'] || ['none','same-origin'].includes(req.headers['sec-fetch-site']))
+      }
       if (!shared) check(['127.0.0.1','localhost'].some(h => req.headers.host === h + ':' + port))
-      const origin = shared?.origin || 'http://' + req.headers.host
+      const origin = keys ? shared.origin : 'http://' + req.headers.host
       check(!req.headers.origin || req.headers.origin === origin)
       const home = shared ? shared.home : '/orchard/skyline/'
       if (home && (req.url === '/' || req.url.startsWith('/docs/'))) {
         check(Object.hasOwn(projects,home))
         return res.writeHead(302,{Location:home+req.url.slice(1)}).end()
       }
-      const [,path,route] = req.url.split('?')[0].match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)(docs\/[\w./-]*|[a-z0-9.-]*)$/) || []
+      const routePath = home && req.url==='/mcp' ? home+'mcp' : req.url.split('?')[0]
+      const [,path,route] = routePath.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)(docs\/[\w./-]*|[a-z0-9.-]*)$/) || []
       check(path && Object.hasOwn(projects,path))
       let subject, expires
-      if (shared && route !== 'mcp') {
+      if (keys && route !== 'mcp') {
         const {payload} = await jwtVerify(req.headers['cf-access-jwt-assertion'],keys,{
           audience:projects[path].audience,issuer:shared.issuer,algorithms:['RS256'],requiredClaims:['exp']
         })
@@ -129,29 +158,51 @@ export function serve({file=':memory:',shared}={}) {
         check(payload.sub && payload.email)
         subject = payload.sub
       }
+      const cookie = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
+      if (locked && !['','app.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
+        if (route.startsWith('docs/') && req.headers.accept?.includes('text/html'))
+          return res.writeHead(302,{Location:path+'?next='+encodeURIComponent(route)}).end()
+        return res.writeHead(401).end()
+      }
       if (Object.hasOwn(assets,route)) {
         const [file,mime] = assets[route]
-        const content = route ? readFileSync(file) : readFileSync(file,'utf8').replaceAll('Work Board',brand)
+        const content = route ? readFileSync(file) : readFileSync(file,'utf8').replaceAll('Work Board',locked?'Work Board':brand)
+          .replace('Your name<input name="name"',locked?'Owner password<input type="password" name="password"':'Your name<input name="name"')
+          .replace('autocomplete="name" maxlength="64"',locked?'autocomplete="current-password" maxlength="256"':'autocomplete="name" maxlength="64"')
         return res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'}).end(content)
       }
       const isMcp = route === 'mcp'
+      if (isMcp) {
+        const actor = identify(JSON.parse(load.get(path).state),req.headers.authorization,!shared)
+        const key = path+(actor?.thread || '')
+        const now = Date.now()
+        let rate = rates.get(key)
+        if (!rate || rate.until <= now) {
+          rate = {until:now+60000,count:0}
+          rates.set(key,rate)
+        }
+        if (++rate.count>120) return res.writeHead(429,{'Retry-After':Math.ceil((rate.until-now)/1000)}).end()
+        if (!actor) return res.writeHead(401).end()
+      }
       if (req.method === 'POST' && route === 'logout') {
-        res.setHeader('Set-Cookie','member=; Max-Age=0; HttpOnly; SameSite=Strict; Path='+path+(shared?'; Secure':''))
+        if (locked) login.logout(cookie)
+        res.setHeader('Set-Cookie','member=; Max-Age=0; HttpOnly; SameSite=Strict; Path='+path+(keys?'; Secure':''))
         return res.end()
       }
       if (req.method === 'POST' && route === 'login') {
-        const {name} = await read(req)
-        const person = transact(path,p => join(p,name,subject))
-        res.setHeader('Set-Cookie','member='+encodeURIComponent(person)+'; HttpOnly; SameSite=Strict; Path='+path+(shared?'; Secure':''))
+        const {name,password} = await read(req)
+        const person = locked ? login.login(password) : transact(path,p => join(p,name,subject))
+        res.setHeader('Set-Cookie','member='+encodeURIComponent(person)+'; HttpOnly; SameSite=Strict; Path='+path+(keys?'; Secure':''))
         return res.end('{}')
       }
-      const person = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
+      const person = cookie
       function identity(p) {
         if (isMcp) return identify(p,req.headers.authorization,!shared)
+        if (locked) return login.valid(cookie) ? web(shared.owner) : undefined
         if (p.people.includes(person) && (!shared || p.members.some(m => m.person === person && m.subject === subject)))
           return web(person)
       }
-      if (!transact(path,identity)) {
+      if (!isMcp && !transact(path,identity)) {
         if (route.startsWith('docs/') && req.headers.accept?.includes('text/html'))
           return res.writeHead(302,{Location:path+'?next='+encodeURIComponent(route)}).end()
         return res.writeHead(401).end()
@@ -170,7 +221,7 @@ export function serve({file=':memory:',shared}={}) {
           return result
         }
         const result = human(p,me,name,args)
-        if (name === 'board') Object.assign(result,{local:!shared,brand})
+        if (name === 'board') webView(result)
         return result
       })
       if (req.method === 'GET' && route.startsWith('docs/')) {
@@ -178,7 +229,7 @@ export function serve({file=':memory:',shared}={}) {
         if (route === 'docs/search.json') {
           const extra = db.prepare('SELECT data FROM indexes WHERE path=?').get(path)
           const index = searchIndex(site)
-          const data = extra ? index.slice(0,-1)+','+extra.data.slice(1) : index
+          const data = extra && extra.data !== '[]' ? index.slice(0,-1)+','+extra.data.slice(1) : index
           return res.writeHead(200,{'Content-Type':'application/json'}).end(data)
         }
         const imported = navigation(db.prepare('SELECT meta FROM pages WHERE path=?').all(path)
@@ -195,11 +246,11 @@ export function serve({file=':memory:',shared}={}) {
         let last = JSON.stringify(dispatch('board',{}))
         res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
         res.write('data: '+last+'\n\n')
-        const stream = {path, res, expires, send(p) {
+        const stream = {path, res, expires, cookie, send(p) {
           if (expires && Date.now() >= expires) return res.end()
           const me = identity(p)
           if (!me || res.writableNeedDrain) return res.end()
-          const next = JSON.stringify({...view(p,me),local:!shared,brand})
+          const next = JSON.stringify(webView(view(p,me)))
           if (next !== last) res.write('data: '+next+'\n\n')
           last = next
         }}
@@ -217,11 +268,13 @@ export function serve({file=':memory:',shared}={}) {
       if (res.headersSent) return res.end()
       res.writeHead(400).end(e instanceof Refused ? e.message : 'Invalid request')
     }
-  })
+  }
+  if (vite) vite.middlewares.use(handle)
+  else server.on('request',handle)
   const sweep = setInterval(() => {
     for (const path of Object.keys(projects)) transact(path, () => {})
-    for (const {res,expires} of streams) {
-      if (expires && Date.now() >= expires) res.end()
+    for (const {res,expires,cookie} of streams) {
+      if ((locked && !login.valid(cookie)) || (expires && Date.now() >= expires)) res.end()
       else res.write(': keepalive\n\n')
     }
   },15000)
@@ -232,6 +285,6 @@ export function serve({file=':memory:',shared}={}) {
 if (import.meta.main) {
   process.umask(0o077)
   const shared = process.env.BOARD_CONFIG && JSON.parse(readFileSync(process.env.BOARD_CONFIG))
-  const file = shared ? 'shared.sqlite' : process.argv.includes('--demo') ? ':memory:' : 'local.sqlite'
+  const file = !shared && process.argv.includes('--demo') ? ':memory:' : databaseFile()
   serve({file,shared}).listen(4827,'127.0.0.1', () => console.log(shared ? 'Listening on loopback' : 'Local Work Board at http://127.0.0.1:4827'))
 }

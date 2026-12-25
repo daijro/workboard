@@ -28,6 +28,8 @@ export const tools = {
   edit_task: ['Creator can revise unclaimed work.', {id,...edit}],
   suggest: ['Find ready assignments without visible conflicts.', {}],
   claim: ['Reserve before working. Heartbeat with progress every five minutes.', target],
+  hold: ['Release a claim with a manual block, pause or question for a person.',{id,state:z.enum(['Paused','Blocked','Open']),reason:body.optional(),decisionFor:line.optional(),decision:body.optional()}],
+  resume: ['Clear an intentional pause or manual block. Dependencies and decisions still apply.',{id,text:body}],
   progress: ['Renew a 15-minute claim with optional status.', { id, text: body.optional() }],
   note: ['Post a comment. Tag related tasks or checklist items with #123. Never copy private context across visibility boundaries.', { id, text: body }],
   handoff: ['Release into review with everything the next thread needs.', { id, ...handoff }],
@@ -78,7 +80,7 @@ function overlaps(p, item, items) {
   const paths = footprint(p, item)
   const warnings = []
   for (const other of items) {
-    if (!other.owner || other.id === item.id) continue
+    if ((!other.owner && other.stage !== 'In progress') || other.id === item.id) continue
     const shared = new Set()
     for (const a of paths) for (const b of footprint(p, other)) {
       if ((a + '/').startsWith(b + '/') || (b + '/').startsWith(a + '/'))
@@ -123,16 +125,20 @@ function stage(p,item,me) {
 
 function blockers(p,item,me) {
   const ids = [...item.blockers,...(get(p,item.parent)?.blockers ?? [])]
-  return [...new Set(ids)].map(id => get(p,id)).filter(b =>
-    !canRead(p,b,me) || stage(p,b,me) !== 'Done').map(b => b.title)
+  const reasons = [item,get(p,item.parent)].filter(Boolean).flatMap(i=>[
+    ...(['Paused','Blocked'].includes(i.stage) ? [i.stage+' · '+i.reason] : []),
+    ...(i.decision ? ['Decision from '+i.decisionFor] : [])
+  ])
+  return reasons.concat([...new Set(ids)].map(id => get(p,id)).filter(b =>
+    !canRead(p,b,me) || stage(p,b,me) !== 'Done').map(b => b.title))
 }
 
 function workload(p,items) {
   const totals = [...p.people,null].map(person => ({person,open:0,active:0,done:0}))
-  for (const i of items.filter(i => !i.group)) {
+  for (const i of items.filter(i => !i.group && i.points)) {
     const holder = i.owner || i.completedBy
     const people = holder ? [holder.person] : i.assignees.length ? i.assignees : [null]
-    const bucket = i.owner ? 'active' : i.completedBy ? 'done' : 'open'
+    const bucket = i.stage==='In progress' ? 'active' : i.stage==='Done' ? 'done' : 'open'
     for (const person of people) totals.find(t => t.person === person)[bucket] += i.points / people.length
   }
   return totals
@@ -162,7 +168,7 @@ export function view(p,me) {
     }
   }
   const notices = activity.filter(a => a.actor.person === me.person && ['claim expired','finish'].includes(a.action))
-  const suggestions = items.filter(i => !i.group && !i.owner && !i.completedBy &&
+  const suggestions = items.filter(i => !i.group && ['Open','Review'].includes(i.stage) && i.scope.length &&
     !i.blockedBy.length && !i.warnings.length && (!i.assignees.length || i.assignees.includes(me.person)))
     .sort((a,b) => b.points - a.points).map(i => i.id)
   const agents = p.agents.filter(a => !a.revoked).map(({person,agent,thread}) => ({person,agent,thread}))
@@ -171,7 +177,7 @@ export function view(p,me) {
     workload:workload(p,items), suggestions }
 }
 
-function validate(p,item,me) {
+export function validate(p,item,me) {
   for (const path of item.scope) {
     check(Object.hasOwn(p.repos,path.split('/')[0]) && !path.includes('\\') &&
       path.split('/').every(s => s && s !== '.' && s !== '..'), 'Use a known repo and relative path')
@@ -242,7 +248,7 @@ export function run(p, me, name, input) {
     if (data.parent) {
       const parent = get(p,data.parent)
       check(canRead(p,parent,me) && !parent.parent && parent.author.person === me.person)
-      check(parent.stage === 'Open' && stage(p,parent,me) !== 'Done','Choose an open parent')
+      check(!parent.owner && parent.stage !== 'Done' && stage(p,parent,me) !== 'Done','Choose an unclaimed parent')
     }
     item = { tags:[],assignees:[],blockers:[],issues:[],confidential:false,grants:[],
       ...data, id:p.items.length+1, stage:'Open', author:me }
@@ -267,6 +273,13 @@ export function run(p, me, name, input) {
     Object.assign(item,data)
     validate(p,item,me)
   }
+  if (name === 'resume') {
+    check(['Paused','Blocked'].includes(item.stage) && (item.author.person===me.person ||
+      item.assignees.includes(me.person) || item.heldBy===me.person),'Only the owner or creator can resume')
+    item.stage='Open'
+    delete item.reason
+    delete item.heldBy
+  }
   if (name === 'claim') {
     const waiting = blockers(p,item,me)
     check(!waiting.length, 'Blocked by '+waiting.join(', '))
@@ -277,21 +290,31 @@ export function run(p, me, name, input) {
     item.owner = me
     item.until = Date.now() + lease
     item.stage = 'In progress'
-  } else if (!['create_task','edit_task','note'].includes(name)) {
+  } else if (!['create_task','edit_task','note','resume'].includes(name)) {
     check(same(item.owner,me), 'Claim first')
-    if (name === 'progress') item.until = Date.now() + lease
+    if (name === 'progress') {
+      item.until = Date.now() + lease
+      if (data.text) item.progress=data.text
+    }
+    if (name === 'hold') {
+      check(data.state==='Open' ? data.decision : data.reason, 'Give a reason or question')
+      check(Boolean(data.decision)===Boolean(data.decisionFor),'Supply a person and question together')
+      Object.assign(item,{heldBy:me.person,reason:data.reason,decision:data.decision,decisionFor:data.decisionFor})
+      clear(item,data.state)
+    }
     if (name === 'release') clear(item, 'Open')
     if (name === 'handoff') {
       item.assignees = []
       clear(item, 'Review')
     }
     if (name === 'finish') {
+      check(item.doneWhen,'Add done criteria before finishing')
       item.completedBy = me
       clear(item, 'Done')
     }
   }
   const details = name === 'edit_task' ? {changed:Object.keys(data).filter(k => k !== 'id')} : {}
-  record(p, me, name, item, ['handoff','note','progress','finish'].includes(name) ? data : details)
+  record(p, me, name, item, ['handoff','note','progress','finish','hold','resume'].includes(name) ? data : details)
   const visible = p.items.filter(i => canRead(p,i,me))
   return { id:item.id, stage:stage(p,item,me), until:item.until, warnings:overlaps(p,item,visible),
     reminder:name === 'finish' ? 'Update Docs if decisions changed.' : undefined }

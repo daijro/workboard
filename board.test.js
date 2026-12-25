@@ -274,3 +274,91 @@ test('Comment backlinks require access to both sides and disappear after revocat
   access(p,mira,{id,person:'Leon',allow:false})
   assert.deepEqual(references(atlas),[])
 })
+
+import { randomBytes } from 'node:crypto'
+import { enroll } from './locked.js'
+import { openProjects } from './server.js'
+import { importSteps, exportSteps } from './steps.js'
+import { forbidden } from './docs/render.mjs'
+
+test('Owner preview rejects unauthenticated data requests, hostile origins and hosts, and expired sessions',async t=>{
+  const path='/local/project/'
+  const shared={locked:true,owner:'Owner',home:path,projects:{[path]:{name:'Protected Example',repos:{A:{needs:[]}}}}}
+  const folder=mkdtempSync('./.import-')
+  const file=folder+'/private.sqlite'
+  const {db}=openProjects(file,shared)
+  const password=randomBytes(24).toString('hex')
+  enroll(db,password)
+  db.close()
+  const server=serve({file,shared}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  const url='http://127.0.0.1:'+server.address().port+path
+  const post=(route,body,headers={})=>fetch(url+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)})
+  const request={name:'board',args:{}}
+  const forged={cookie:'member=Owner'}
+  assert.doesNotMatch(await (await fetch(url)).text(),/Protected Example/)
+  for (const route of ['events','docs/','docs/search.json','docs/_board/1'])
+    assert.equal((await fetch(url+route,{headers:forged})).status,401)
+  assert.equal((await post('action',request,forged)).status,401)
+  assert.equal((await post('mcp',{},forged)).status,401)
+  assert.equal((await post('login',{name:'Owner'})).status,400)
+  assert.equal((await post('login',{password},{origin:'https://example.org'})).status,400)
+  const wrongHost=await fetch(url.replace('127.0.0.1','localhost'))
+  assert.equal(wrongHost.status,400)
+  const login=await post('login',{password})
+  const cookie=login.headers.get('set-cookie')
+  assert.ok(cookie?.includes('HttpOnly; SameSite=Strict'))
+  const auth={cookie:cookie.split(';')[0]}
+  assert.equal((await post('action',request,auth)).status,200)
+  assert.equal((await post('mcp',{},auth)).status,401)
+  const issued=await (await post('action',{name:'register',args:{agent:'Pilot',thread:'pilot-4'}},auth)).json()
+  const headers={authorization:'Bearer '+issued.token,accept:'application/json, text/event-stream'}
+  const rpc={jsonrpc:'2.0',id:1,method:'tools/list'}
+  assert.equal((await post('mcp',rpc,headers)).status,200)
+  await post('action',{name:'revoke',args:{thread:'pilot-4'}},auth)
+  assert.equal((await post('mcp',rpc,headers)).status,401)
+  await post('logout',{},auth)
+  assert.equal((await post('action',request,auth)).status,401)
+})
+test('Step preview, repeat, dependency cycles, private export and board conflicts',()=>{
+  assert.ok(!forbidden.test('10.0.12345.6789'))
+  assert.ok(forbidden.test('10.0.254.1'))
+  const p=example()
+  const steps=Array.from({length:27},(_,n)=>({number:40-n,order:n,phase:'Phase '+Math.floor(n/5),
+    purpose:'Check stops',title:'Step '+n,owners:['Review team'],progress:'**Initial**',state:'idle',dependsOn:[]}))
+  steps[0].dependsOn=[39]
+  steps[0].decision='Which route?'
+  steps[0].decisionFor='Leon'
+  steps[2].confidential=true
+  const before=structuredClone(p)
+  assert.equal(importSteps(p,mira,{steps}).created.length,27)
+  assert.deepEqual(p,before)
+  const apply=()=>importSteps(p,mira,{steps,apply:true})
+  assert.equal(apply().created.length,27)
+  assert.equal(apply().unchanged.length,27)
+  const one=view(p,mira).items.find(i=>i.number==='40')
+  assert.equal(one.points,null)
+  assert.equal(one.doneWhen,'')
+  assert.deepEqual(one.blockedBy,['Decision from Leon','Step 1'])
+  assert.throws(()=>run(p,atlas,'claim',{id:one.id}),/Step 1/)
+  assert.doesNotMatch(exportSteps(p,atlas).markdown,/\| 38 \|/)
+  assert.equal(exportSteps(p,mira).markdown.match(/^## /gm).length,6)
+  steps[1].dependsOn=[40]
+  assert.throws(apply,/Step 39.*Circular/)
+  steps[1].dependsOn=[]
+  steps[1].other=true
+  assert.throws(apply,/Step 39.*other/)
+  delete steps[1].other
+  steps[1].progress='Revised'
+  assert.equal(apply().changed.length,1)
+  const second=one.id+1
+  assert.equal(p.activity.find(a=>a.id===second).text,'**Initial**')
+  run(p,atlas,'claim',{id:second})
+  run(p,atlas,'progress',{id:second,text:'Live progress'})
+  steps[1].progress='Stale'
+  steps[0].progress='Other'
+  assert.deepEqual(apply().conflicts,['39'])
+  assert.equal(p.items[one.id-1].progress,'**Initial**')
+  assert.equal(p.items[second-1].progress,'Live progress')
+})
