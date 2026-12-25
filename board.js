@@ -1,3 +1,4 @@
+import { forbidden } from './docs/render.mjs'
 import { z } from 'zod'
 
 const line = z.string().trim().min(1).max(120).regex(/^[^\r\n]+$/)
@@ -147,7 +148,8 @@ export function view(p,me) {
       warnings:overlaps(p,i,visible), mine:same(i.owner,me) }
   })
   const restricted = p.items.filter(i => !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => i.title)
-  const activity = p.activity.filter(a => !a.id || ids.has(a.id))
+  const activity = p.activity.filter(a => (!a.id || ids.has(a.id)) &&
+    (!['drafted docs','discard docs'].includes(a.action) || same(a.actor,me) || me.thread === 'web:'+a.actor.person))
   const notices = activity.filter(a => a.actor.person === me.person && ['claim expired','finish'].includes(a.action))
   const suggestions = items.filter(i => !i.group && !i.owner && !i.completedBy &&
     !i.blockedBy.length && !i.warnings.length && (!i.assignees.length || i.assignees.includes(me.person)))
@@ -212,7 +214,7 @@ export function run(p, me, name, input) {
   if (name === 'docs') return {repos:p.repos,docs:p.docs}
   if (name === 'draft_docs') {
     const text = Object.values(data).join('\n')
-    check(!/confidential|password|secret|private key|bearer\s|api[_ -]?key|token\s*[:=]|https?:|@|localhost|\b(?:\d{1,3}\.){3}\d{1,3}\b|[a-z0-9_-]{40,}/i.test(text),
+    check(!forbidden.test(text) && !/confidential|password|secret|private key|bearer\s|api[_ -]?key|token\s*[:=]|https?:|@|localhost|\b(?:\d{1,3}\.){3}\d{1,3}\b|[a-z0-9_-]{40,}/i.test(text),
       'Remove sensitive details, addresses and credentials first')
     const ref = crypto.randomUUID()
     p.drafts.push({ref,author:me,at:Date.now(),...data})
@@ -275,7 +277,8 @@ export function run(p, me, name, input) {
       clear(item, 'Done')
     }
   }
-  record(p, me, name, item, ['handoff','note','progress','finish'].includes(name) ? data : {})
+  const details = name === 'edit_task' ? {changed:Object.keys(data).filter(k => k !== 'id')} : {}
+  record(p, me, name, item, ['handoff','note','progress','finish'].includes(name) ? data : details)
   const visible = p.items.filter(i => canRead(p,i,me))
   return { id:item.id, stage:stage(p,item,me), until:item.until, warnings:overlaps(p,item,visible),
     reminder:name === 'finish' ? 'Update Docs if decisions changed.' : undefined }

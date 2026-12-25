@@ -1,7 +1,7 @@
 import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { access, check, record, run, view } from './board.js'
+import { access, check, record, run, view, expire } from './board.js'
 
 const label = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/)
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -51,6 +51,7 @@ export function human(p,me,name,args) {
     agent.revoked = true
     delete agent.digest
     for (const item of p.items) if (item.owner?.thread === agent.thread) item.until = 0
+    expire(p)
     record(p,me,'revoked thread',null,{thread:agent.thread})
     return {}
   }

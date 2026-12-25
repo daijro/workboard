@@ -5,7 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
-import { tools, check, Refused, expire, run } from './board.js'
+import { tools, check, Refused, expire, run, view } from './board.js'
 import { handbook, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 
@@ -52,6 +52,7 @@ const assets = {
 export function serve({file=':memory:',shared}={}) {
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, state TEXT NOT NULL)')
+  if (shared) check(shared.projects && /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(shared.issuer))
   const projects = shared?.projects ?? {'/orchard/skyline/':example(),'/grove/dawn/':{
     name:'Dawn',people:[],items:[],activity:[],agents:[],docs:[],drafts:[],repos:{D:{needs:[]}}
   }}
@@ -71,16 +72,16 @@ export function serve({file=':memory:',shared}={}) {
   const streams = new Set()
 
   // One synchronous transaction covers identity, eligibility and reservation.
+  // shortcut: one JSON row per project, split out activity when histories grow large.
   function transact(path, perform) {
     db.exec('BEGIN IMMEDIATE')
-    let result, changed
+    let result, changed, p
     try {
       const row = load.get(path)
       check(row)
-      const p = JSON.parse(row.state)
+      p = JSON.parse(row.state)
       expire(p)
       result = perform(p)
-      expire(p)
       const next = JSON.stringify(p)
       changed = next !== row.state
       if (changed) save.run(next,path)
@@ -89,7 +90,7 @@ export function serve({file=':memory:',shared}={}) {
       db.exec('ROLLBACK')
       throw error
     }
-    if (changed) for (const stream of streams) if (stream.path === path) stream.send()
+    if (changed) for (const stream of streams) if (stream.path === path) stream.send(p)
     return result
   }
 
@@ -155,13 +156,14 @@ export function serve({file=':memory:',shared}={}) {
         return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page))
       }
       if (req.method === 'GET' && route === 'events') {
-        const snapshot = () => JSON.stringify(dispatch('board',{}))
-        let last = snapshot()
+        let last = JSON.stringify(dispatch('board',{}))
         res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
         res.write('data: '+last+'\n\n')
-        const stream = {path, res, expires, send() {
+        const stream = {path, res, expires, send(p) {
           if (expires && Date.now() >= expires) return res.end()
-          const next = snapshot()
+          const me = identity(p)
+          if (!me || res.writableNeedDrain) return res.end()
+          const next = JSON.stringify({...view(p,me),local:!shared})
           if (next !== last) res.write('data: '+next+'\n\n')
           last = next
         }}

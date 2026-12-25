@@ -165,3 +165,47 @@ test('Only the person can publish their draft. Context travels with the handoff.
   assert.equal(ctx.latestHandoff.next,handoff.next)
   assert.equal(ctx.docs.at(-1).preferences,doc.preferences)
 })
+
+test('Private details stay out of web, docs, search, MCP and live updates after withdrawal', async t => {
+  const server = serve().listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const url = 'http://127.0.0.1:'+server.address().port+'/orchard/skyline/'
+  const leon = {cookie:'member=Leon'}
+  const action = async (name,args,person='Mira') => {
+    const r = await fetch(url+'action',{method:'POST',headers:{cookie:'member='+person,'Content-Type':'application/json'},body:JSON.stringify({name,args})})
+    assert.equal(r.status,200)
+    return r.json()
+  }
+  const {id} = await action('create_task',{...work,confidential:true,issues:['A#123456']})
+  await action('note',{id,text:'zebra private note'})
+  const client = new Client({name:'test',version:'1'})
+  await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer atlas-42'}}}))
+  t.after(()=>client.close())
+  const call = (name,args={})=>client.callTool({name,arguments:args})
+  for (const route of ['docs/','docs/search.json','docs/3']) {
+    const r = await fetch(url+route,{headers:leon})
+    assert.equal(r.status,200)
+    assert.doesNotMatch(await r.text(),/zebra|123456/)
+  }
+  for (const tool of ['board','docs','suggest']) {
+    const r = await call(tool)
+    assert.ok(!r.isError)
+    assert.doesNotMatch(JSON.stringify(r),/zebra|123456/)
+  }
+  assert.ok((await call('context',{id})).isError)
+  const args = {id,person:'Leon',thread:'atlas-42',allow:true}
+  await action('access',args)
+  assert.match(JSON.stringify(await call('context',{id})),/zebra private note/)
+  assert.doesNotMatch(JSON.stringify(await action('board',{},'Leon')),/zebra|123456/)
+  await action('access',{id,person:'Leon',allow:true})
+  const stream = (await fetch(url+'events',{headers:leon})).body.pipeThrough(new TextDecoderStream()).getReader()
+  t.after(()=>stream.cancel())
+  assert.match((await stream.read()).value,/zebra/)
+  await action('access',{id,person:'Leon',allow:false})
+  const frame = (await stream.read()).value
+  assert.match(frame,/Public topic/)
+  assert.doesNotMatch(frame,/zebra|123456/)
+  await action('access',{...args,allow:false})
+  assert.ok((await call('context',{id})).isError)
+})

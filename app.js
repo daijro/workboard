@@ -24,7 +24,8 @@ let board, stream, focusId, search='', tag='', toastTimer
 let tab = tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'Board'
 function toast(text) {
   const node = $('#toast')
-  ;(dialog.open ? dialog : document.body).append(node)
+  const layer = dialog.open ? dialog : document.body
+  layer.append(node)
   node.textContent = text
   node.hidden = false
   clearTimeout(toastTimer)
@@ -46,6 +47,8 @@ function showLogin() {
   board = null
   dialog.close()
   main.replaceChildren()
+  $('#member').textContent=''
+  $('#toast').hidden=true
   $('#workspace').hidden=true
   $('#signin').hidden=false
   $('#hint').textContent=['localhost','127.0.0.1'].includes(location.hostname)
@@ -78,9 +81,9 @@ async function connect() {
 
 function tile(i) {
   const list = parts(i.id)
-  const names = i.owner || i.completedBy
+  const names = i.owner || i.completedBy || list.find(c=>c.owner)?.owner
   const warnings = i.stage === 'Done' ? [] : [...new Set(i.warnings.filter(w=>!list.some(c=>c.id===w.id)).flatMap(w=>w.paths))]
-  const latest = board.activity.findLast(a=>a.id===i.id && (a.text || a.next))
+  const latest = board.activity.findLast(a=>(a.id===i.id || list.some(c=>c.id===a.id)) && (a.text || a.next))
   return `<button class="tile" data-do="open" data-id="${i.id}">
     <span class="spread"><span class="num quiet">#${i.id}${i.confidential?' · Confidential':''}</span>${score(i)}</span>
     <b>${esc(i.title)}</b>
@@ -133,6 +136,7 @@ function activity(list) {
   return all(list.toReversed(),a=>`<article><div class="spread"><b>${esc(a.action.replaceAll('_',' '))} ${a.id?button('#'+a.id,'open',a.id,'link'):''}</b>
     <time>${when(a.at)}</time></div><small>${who(a.actor)}</small>
     ${a.thread||a.person?`<p>${esc([a.person,a.thread].filter(Boolean).join(' · '))}</p>`:''}
+    ${a.changed?'<p>'+esc(a.changed.join(', '))+'</p>':''}
     ${a.text?`<p>${esc(a.text)}</p>`:''}${a.tested?entries(handoff,a):''}</article>`)
 }
 function agentsPage() {
