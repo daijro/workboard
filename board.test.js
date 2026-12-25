@@ -305,6 +305,15 @@ test('Owner preview rejects unauthenticated data requests, hostile origins and h
   const post=(route,body,headers={})=>fetch(url+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)})
   const request={name:'board',args:{}}
   const forged={cookie:'member=Owner'}
+  const navigation={'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}
+  const {request:visit}=await import('node:http')
+  const navigate=route=>new Promise((resolve,reject)=>visit(new URL(route,url),{headers:navigation},r=>{
+    r.resume()
+    resolve(r.statusCode)
+  }).on('error',reject).end())
+  assert.equal(await navigate('/'),302)
+  assert.equal(await navigate(''),200)
+  assert.equal(await navigate('events'),400)
   assert.doesNotMatch(await (await fetch(url)).text(),/Protected Example/)
   for (const route of ['events','docs/','docs/search.json','docs/_board/1'])
     assert.equal((await fetch(url+route,{headers:forged})).status,401)

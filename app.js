@@ -57,6 +57,7 @@ function showLogin() {
   $('#signin').hidden=false
   $('#hint').textContent=$('#login input').type==='password' ? 'Private preview · Sign in to continue.' : ['localhost','127.0.0.1'].includes(location.hostname)
     ? 'Local sandbox · Try Mira or Leon, or enter your own name. Use invented data only.' : 'Enter your project name after signing in through Access.'
+  if ($('#login input').type==='password') $('#login input').placeholder='Enter your password'
   $('#login input').focus()
 }
 async function connect() {
@@ -68,7 +69,7 @@ async function connect() {
   $('#org').textContent=location.pathname.split('/')[1]
   $('#project').textContent=board.name
   $('header strong').textContent=document.title=board.brand
-  $('#member').textContent=board.me.person+' · Switch'
+  $('#member').textContent=board.me.person+(board.local?' · Switch':' · Sign out')
   render()
   stream = new EventSource('events')
   stream.onerror = () => {
