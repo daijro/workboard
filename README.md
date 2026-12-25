@@ -16,7 +16,7 @@ Agents reserve work before they start, report while they work, and leave enough 
 - **Hand over.** A handoff says what is done, what is left, how it was tested, the risks, the branch and the next step.
 - **Remember decisions.** Agents record what their person decides, and it collects in the docs.
 - **Hold the docs.** Handbook pages live next to the tasks and are linked from them.
-- **Keep things private.** Others see only the title of confidential work. Imported pages stay closed until you open them.
+- **Keep things private.** Others see only the title of confidential work, or not even that. Imported pages stay closed until you open them.
 
 ![A task with its steps, who holds them and what they wait for](media/task.png)
 
@@ -83,3 +83,7 @@ Some things stay with people: answering questions, publishing docs, opening conf
 - A silent agent loses its claim after 15 minutes, and the work goes back to its person.
 - GitHub issues are linked, not created or synced.
 - A private board on one computer is in use today. Shared use behind Cloudflare Access is built, but not yet proven in production.
+
+## License
+
+[MIT](LICENSE)

@@ -15,7 +15,8 @@ const planning = {
   context: body, tags: z.array(line).max(12), assignees: z.array(line).max(40),
   blockers: z.array(id).max(50).describe('Prerequisite task or checklist item IDs'),
   issues: z.array(line).max(25).describe('Configured repo and issue number, e.g. A#12'),
-  confidential: z.boolean().describe('Only creator and explicit grants can read details')
+  confidential: z.boolean().describe('Only creator and explicit grants can read details'),
+  hideTitle: z.boolean().describe('For confidential work whose title gives it away. Others then only learn that something exists.')
 }
 const edit = z.object({...fields,...planning}).partial().shape
 const doc = {
@@ -145,6 +146,11 @@ function canRead(p,item,me) {
   return item && allowed(item,me) && (!item.parent || allowed(get(p,item.parent),me))
 }
 
+// What a reader may call an item, even one they cannot open.
+function nameFor(p,item,me) {
+  return item.hideTitle && !canRead(p,item,me) ? 'A confidential item' : item.title
+}
+
 function children(p,item) {
   return p.items.filter(i => i.parent === item.id)
 }
@@ -170,7 +176,7 @@ function blockers(p,item,me) {
     ...(i.decision ? ['Decision from '+i.decisionFor] : [])
   ])
   return reasons.concat([...new Set(ids)].map(id => get(p,id)).filter(b =>
-    !canRead(p,b,me) || stage(p,b,me) !== 'Done').map(b => b.title))
+    !canRead(p,b,me) || stage(p,b,me) !== 'Done').map(b => nameFor(p,b,me)))
 }
 
 // Published pages, naming only the items this reader can see.
@@ -200,7 +206,7 @@ export function view(p,me) {
       blockers:i.blockers.filter(id => ids.has(id)), blockedBy:blockers(p,i,me),
       warnings:overlaps(p,i,visible), mine:same(i.owner,me) }
   })
-  const restricted = p.items.filter(i => !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => i.title)
+  const restricted = p.items.filter(i => !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => nameFor(p,i,me))
   const activity = p.activity.filter(a => (!a.id || ids.has(a.id)) && (a.action !== 'decision' || a.id || a.actor.person === me.person) &&
     (!['drafted docs','discard docs'].includes(a.action) || same(a.actor,me) || me.thread === 'web:'+a.actor.person))
   for (const entry of activity) {
@@ -376,9 +382,11 @@ export function run(p, me, name, input) {
     check(item.author.person === me.person)
     const family = [item,...children(p,item)]
     check(family.every(i => canRead(p,i,me)))
-    const accessOnly = Object.keys(data).every(k => ['id','confidential'].includes(k))
+    const accessOnly = Object.keys(data).every(k => ['id','confidential','hideTitle'].includes(k))
     check(accessOnly || family.every(i => (!i.owner || same(i.owner,me)) && !i.completedBy), 'Edit before starting work')
-    check(!item.confidential || data.confidential !== false || byHand(me),'Only its creator can lift this, on the site')
+    check(!item.confidential || (data.confidential !== false && data.hideTitle !== false) || byHand(me),'Only its creator can lift this, on the site')
+    check(!data.hideTitle || (data.confidential ?? item.confidential),'Only confidential work can hide its title')
+    if (data.confidential === false) data.hideTitle = false
     if (data.confidential && !item.confidential) check(same(item.author,me) || me.thread === 'web:'+me.person)
     Object.assign(item,data)
     validate(p,item,me)

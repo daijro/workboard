@@ -104,7 +104,7 @@ For clients that only speak stdio, run `node stdio.mjs` with `BOARD_URL` and `BO
 
 **Confidential work**
 
-- Others see that it exists and its title, nothing else. This holds on the site, in search, the graph, exports and MCP.
+- Others see that it exists and its title, nothing else. If the title gives it away, hide that too. This holds on the site, in search, the graph, exports and MCP.
 - Its creator decides on the site which person or thread may read it, and can lift it again.
 - What somebody already read cannot be taken back.
 

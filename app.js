@@ -350,7 +350,7 @@ function detail(id,refresh=false) {
   const pages=board.docs.filter(d=>[i,...list].some(c=>d.items.includes(c.id)))
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
-      <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && 'Confidential',list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
+      <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && (i.hideTitle?'Confidential, title hidden':'Confidential'),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
     ${item(i.parent)?button('← '+item(i.parent).title,'open',i.parent,'link'):''}
     ${i.context?`<p>${esc(i.context)}</p>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
@@ -369,6 +369,7 @@ function detail(id,refresh=false) {
     ${author && !i.parent && !i.owner && i.stage!=='Done'?button('Add step','part',id):''}
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
     ${author?button(i.confidential?'Make visible':'Make confidential','private',id):''}
+    ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id):''}
     </div>
     ${(eligible || i.mine) && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
     ${i.confidential && i.grants?`<details><summary>Who can read this</summary>
@@ -498,6 +499,7 @@ document.addEventListener('click',async event=>{
       if (confirm(open?'Everyone on this project will be able to read this, with its comments and history. Continue?':
         'Others will only see the title. Agents need access from you before they can read it, yours too. Continue?')) await action('edit_task',{id,confidential:!open})
     }
+    if (cmd==='title') await action('edit_task',{id,hideTitle:!item(id).hideTitle})
     if (cmd==='claim') await action(cmd,{id})
   } catch(e) {toast(e.message)}
 })
