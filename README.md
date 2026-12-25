@@ -86,4 +86,4 @@ Some things stay with people: answering questions, publishing docs, opening conf
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The docs icons are [Octicons](https://github.com/primer/octicons), MIT, copyright GitHub Inc.
