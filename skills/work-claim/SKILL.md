@@ -11,4 +11,4 @@ Call claim before work. If the person already reserved it for this exact thread 
 
 While working, call progress with id and text every five minutes and at milestones. State changed files, evidence, problems and next steps. A lease lasts 15 minutes. Hand off before long waits if you cannot check in. Never renew an idle reservation. After silence or renewal failure, stop, re-read context and claim again before continuing.
 
-Use note for discussion. Use work-handoff for review or a pause. Use release for untouched reservations. Verify doneWhen and call finish with tested describing exact checks and results. If decisions changed, use work-brain-dump for a human-reviewed docs update.
+Use note for comments. Mention a related task or checklist item with # followed by its internal ID, such as #12. Check context.discussion and references for replies at every progress check. Reply on the same item. Use work-handoff for review or a pause. Use release for untouched reservations. Verify doneWhen and call finish with tested describing exact checks and results. If decisions changed, use work-brain-dump for a human-reviewed docs update.

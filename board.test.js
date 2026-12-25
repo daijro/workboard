@@ -259,3 +259,18 @@ test('Repeatable scoped import, stable nested links, search and rollback', async
   assert.match(await read(path+'docs/guide/log'),/Updated entry/)
   assert.doesNotMatch(await read(path+'docs/search.json'),/OrchardOnly/)
 })
+
+test('Comment backlinks require access to both sides and disappear after revocation',()=>{
+  const p=example()
+  const {id}=run(p,scout,'create_task',{...work,confidential:true})
+  run(p,scout,'note',{id,text:'Coordinate with #5 and #1'})
+  run(p,atlas,'note',{id:5,text:'Reply on #'+id})
+  const references = me => run(p,me,'context',{id:5}).references
+  assert.deepEqual(references(atlas),[])
+  assert.deepEqual(references(scout),[{id,title:work.title}])
+  assert.equal(run(p,scout,'context',{id}).references[0].id,5)
+  access(p,mira,{id,person:'Leon',allow:true})
+  assert.equal(references(atlas).length,1)
+  access(p,mira,{id,person:'Leon',allow:false})
+  assert.deepEqual(references(atlas),[])
+})

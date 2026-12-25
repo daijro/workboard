@@ -135,12 +135,16 @@ function boardPage() {
 function entries(labels,values) {
   return '<dl>'+all(Object.entries(labels),([k,label])=>values[k]?`<dt>${esc(label)}</dt><dd>${esc(values[k])}</dd>`:'')+'</dl>'
 }
+function comment(text) {
+  return esc(text).replace(/(^|\s)#([1-9]\d*)\b/g,(raw,space,id)=>
+    item(id) ? space+button('#'+id+' '+item(id).title,'open',id,'ref') : raw)
+}
 function activity(list) {
   return all(list.toReversed(),a=>`<article><div class="spread"><b>${esc(a.action.replaceAll('_',' '))} ${a.id?button('#'+a.id,'open',a.id,'link'):''}</b>
     <time>${when(a.at)}</time></div><small>${who(a.actor)}</small>
     ${a.thread||a.person?`<p>${esc([a.person,a.thread].filter(Boolean).join(' · '))}</p>`:''}
     ${a.changed?'<p>'+esc(a.changed.join(', '))+'</p>':''}
-    ${a.text?`<p>${esc(a.text)}</p>`:''}${a.tested?entries(handoff,a):''}</article>`)
+    ${a.text?`<p>${a.action==='note'?comment(a.text):esc(a.text)}</p>`:''}${a.tested?entries(handoff,a):''}</article>`)
 }
 function agentsPage() {
   main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Connect each thread to <code>${esc(location.href.split('#')[0])}mcp</code> over Streamable HTTP.</p>
@@ -245,8 +249,10 @@ function detail(id,refresh=false) {
     ${all(i.grants,g=>`<div class="spread">${esc(g.thread || g.person)} ${button('Remove','remove',i.grants.indexOf(g))}</div>`)}
     ${form('access','<select aria-label="Access target" name="target">'+all(targets,a=>`<option value="${esc(JSON.stringify({person:a.person,thread:a.thread}))}">${esc(a.person)} · ${esc(a.thread || 'all threads')}</option>`)+'</select>','Grant access',id)}</details>`:''}
     ${i.group?'<section><h2>Checklist</h2>'+all(list,c=>button(c.title+' · '+c.stage+' · '+(c.owner?.person || c.assignees[0] || c.completedBy?.person || 'Unassigned'),'open',c.id,'line'))+'</section>':''}
-    <section><h2>Discussion & history</h2>${form('note',field('text','Message',refresh?draft:'','area'),'Post note',id)}
-    ${activity(history)}</section>`,i.id,'detail')
+    ${i.mentionedBy?.length?'<section><h3>Mentioned in</h3>'+all(i.mentionedBy,n=>button('#'+n+' '+item(n).title,'open',n,'line'))+'</section>':''}
+    <section><h2>Comments</h2>${form('note',field('text','Use # followed by a task or checklist ID to link it',refresh?draft:'','area'),'Post comment',id)}
+    ${activity(history.filter(a=>a.action==='note'))}</section>
+    <details><summary>Work history</summary>${activity(history.filter(a=>a.action!=='note'))}</details>`,i.id,'detail')
   if (refresh) {
     if (typing) dialog.querySelector('[name=text]').focus()
     dialog.scrollTop=scroll

@@ -29,7 +29,7 @@ export const tools = {
   suggest: ['Find ready assignments without visible conflicts.', {}],
   claim: ['Reserve before working. Heartbeat with progress every five minutes.', target],
   progress: ['Renew a 15-minute claim with optional status.', { id, text: body.optional() }],
-  note: ['Leave a message on this item.', { id, text: body }],
+  note: ['Post a comment. Tag related tasks or checklist items with #123. Never copy private context across visibility boundaries.', { id, text: body }],
   handoff: ['Release into review with everything the next thread needs.', { id, ...handoff }],
   finish: ['Complete a claim after checking doneWhen.', { id, tested: body }],
   release: ['Return a claim to the queue.', target]
@@ -151,6 +151,16 @@ export function view(p,me) {
   const restricted = p.items.filter(i => !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => i.title)
   const activity = p.activity.filter(a => (!a.id || ids.has(a.id)) &&
     (!['drafted docs','discard docs'].includes(a.action) || same(a.actor,me) || me.thread === 'web:'+a.actor.person))
+  for (const entry of activity) {
+    if (entry.action !== 'note') continue
+    for (const match of entry.text.matchAll(/(?:^|\s)#([1-9]\d*)\b/g)) {
+      const target = items.find(i => i.id === Number(match[1]))
+      if (target && target.id !== entry.id) {
+        target.mentionedBy ??= []
+        if (!target.mentionedBy.includes(entry.id)) target.mentionedBy.push(entry.id)
+      }
+    }
+  }
   const notices = activity.filter(a => a.actor.person === me.person && ['claim expired','finish'].includes(a.action))
   const suggestions = items.filter(i => !i.group && !i.owner && !i.completedBy &&
     !i.blockedBy.length && !i.warnings.length && (!i.assignees.length || i.assignees.includes(me.person)))
@@ -244,7 +254,9 @@ export function run(p, me, name, input) {
     const {items,activity,docs,repos} = view(p,me)
     const family = items.filter(i => i.id === item.id || i.parent === item.id || i.id === item.parent)
     const discussion = activity.filter(a => family.some(i => i.id === a.id))
-    return {family,discussion,latestHandoff:discussion.findLast(a => a.action === 'handoff' && a.id === item.id),docs,repos}
+    const mentions = items.find(i => i.id === item.id).mentionedBy || []
+    const references = items.filter(i => mentions.includes(i.id)).map(({id,title}) => ({id,title}))
+    return {family,discussion,references,latestHandoff:discussion.findLast(a => a.action === 'handoff' && a.id === item.id),docs,repos}
   }
   if (name === 'edit_task') {
     check(item.author.person === me.person)
