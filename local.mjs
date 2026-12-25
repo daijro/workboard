@@ -18,9 +18,13 @@ try {
   const actor=web(config.owner)
   const project=openProjects(file,config)
   db=project.db
-  if (command==='password') {
+  if (command==='enrolled') {
+    console.log(db.prepare('SELECT 1 FROM owner').get()?'yes':'no')
+  } else if (command==='password') {
     check(!process.stdin.isTTY,'Run npm run owner to enter a password privately')
-    enroll(db,readFileSync(0,'utf8').replace(/\r?\n$/,''))
+    const [current,password]=readFileSync(0,'utf8').split('\n')
+    if (password===undefined) enroll(db,current)
+    else enroll(db,password,current)
     console.log('Owner login ready')
   } else if (command==='reset') {
     db.prepare('VACUUM INTO ?').run(file+'.backup-'+Date.now())

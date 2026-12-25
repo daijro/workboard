@@ -30,7 +30,7 @@ Use separate absolute paths in `BOARD_CONFIG` (JSON file) and `BOARD_DATA` (dire
 }
 ```
 
-From the clone, use `npm run owner` once in a private terminal. Enter the new password twice. SQLite stores a salted scrypt verifier. The web login issues one eight-hour, in-memory session. Logout, a new login or server restart invalidates it. No web sign-up is available. Filesystem access as the OS user still gives direct access to the database.
+From the clone, use `npm run owner` once in a private terminal. Enter the new password twice. Run the same command again with the current password to change it. SQLite stores a salted scrypt verifier. The web login issues one eight-hour, in-memory session. Logout, a new login or server restart invalidates it. No web sign-up is available. Filesystem access as the OS user still gives direct access to the database.
 
 Run `npm run dev` and visit http://127.0.0.1:5187. Stop with Ctrl+C and restart with the same command. Keep this loopback-only preview off the network. The server accepts exact local Host and Origin values and uses an HttpOnly SameSite cookie.
 

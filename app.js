@@ -87,6 +87,18 @@ async function connect() {
   }
 }
 
+function summary(entry) {
+  if (entry.next) return 'Next · '+entry.next
+  const source=item(entry.id)
+  if (entry.text!==source.progress || !source.progressHtml) return entry.text
+  const template=document.createElement('template')
+  template.innerHTML=source.progressHtml
+  return template.content.textContent
+}
+function waiting(i) {
+  return i.blockedBy.map(b=>/^(Blocked · |Paused · |Decision from )/.test(b)?b:'Blocked by '+b).join(' · ')
+}
+
 function tile(i) {
   const list = parts(i.id)
   const names = i.owner || i.completedBy || list.find(c=>c.owner)?.owner
@@ -98,8 +110,8 @@ function tile(i) {
     ${i.decision || i.stage==='Paused' ? statusText(i):''}
     <span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}<small>${esc(i.scope.join(', '))}</small></span>
     ${list.length?`<small>Checklist · ${list.filter(c=>c.completedBy).length}/${list.length} done</small>`:''}
-    ${latest?`<small>${esc((latest.next?'Next · ':'')+ (latest.next || latest.text).slice(0,95))}</small>`:''}
-    ${i.blockedBy.length?`<span class="bad">Blocked by ${esc(i.blockedBy.join(', '))}</span>`:''}
+    ${latest?`<small class="excerpt">${esc(summary(latest))}</small>`:''}
+    ${i.blockedBy.length?`<span class="bad">${esc(waiting(i))}</span>`:''}
     ${warnings.length?`<span class="warn">Overlap · ${esc(warnings.join(', '))}</span>`:''}
     <small>${names?who(names):esc(owners(i))}</small></button>`
 }
@@ -199,8 +211,29 @@ async function graph() {
   if (tab!=='Dependencies') return
   main.innerHTML='<h1>Dependencies</h1><p>Solid arrows show prerequisites. Dotted arrows connect checklists and repositories.</p><div class="prose" id="graph"><div class="drawing"></div></div>'
   $('#graph .drawing').textContent=rebuildGraph(board).mermaid
-  main.insertAdjacentHTML('beforeend',all(board.items,i=>button('#'+i.id+' '+i.title+' · '+(i.blockedBy.length?'Blocked by '+i.blockedBy.join(', '):state(i)),'open',i.id,'line')))
+  main.insertAdjacentHTML('beforeend',all(board.items,i=>button('#'+i.id+' '+i.title+' · '+(i.blockedBy.length?waiting(i):state(i)),'open',i.id,'line')))
+  const container=$('#graph')
   await renderDiagrams()
+  const svg=container.querySelector('svg')
+  if (!svg || !container.isConnected) return
+  const width=svg.viewBox.baseVal.width
+  let zoom=1
+  const controls=document.createElement('div')
+  controls.className='row'
+  const resize=factor=>{
+    zoom=Math.max(.1,Math.min(4,factor))
+    svg.style.minWidth='0'
+    svg.style.maxWidth='none'
+    svg.style.width=width*zoom+'px'
+  }
+  for (const [label,factor] of [['Zoom out',.8],['Zoom in',1.25],['Fit width',0],['Actual size',1]]) {
+    const control=document.createElement('button')
+    control.textContent=label
+    control.onclick=()=>resize(factor===0?container.clientWidth/width:factor===1?1:zoom*factor)
+    controls.append(control)
+  }
+  container.before(controls)
+  resize(1)
 }
 
 function show(title,html,id,mode='form') {
@@ -239,7 +272,7 @@ function detail(id,refresh=false) {
     ${['Paused','Blocked'].includes(i.stage)?button('Resume','resume',id):''}
     <p><a href="docs/">Project docs ↗</a> · <a href="docs/_board/3">Decisions ↗</a></p>
     <h3>Done when</h3><p>${esc(i.doneWhen || 'Missing · fill in before finishing')}</p>
-    ${i.blockedBy.length?`<p class="bad">Blocked by ${esc(i.blockedBy.join(', '))}</p>`:''}
+    ${i.blockedBy.length?`<p class="bad">${esc(waiting(i))}</p>`:''}
     ${all(i.warnings.filter(w=>!list.some(c=>c.id===w.id)),w=>`<p class="warn">Overlap on ${esc(w.paths.join(', '))} with #${w.id} ${esc(w.title)}</p>`)}
     ${i.assignees.length?`<p>Assigned · ${esc(i.assignees.join(', '))}</p>`:''}
     ${i.owner?`<p>${who(i.owner)} · until ${when(i.until)}</p>`:''}
@@ -366,10 +399,12 @@ function stepsPage() {
   const steps=board.items.filter(i=>i.number)
   main.innerHTML=`<div class="reading"><div class="bar"><h1>Project steps</h1><span class="grow"></span>
     ${button('Import JSON','import')}${button('Export Markdown','markdown')}</div>
+    ${steps.some(i=>!i.points || !i.scope.length)?'<p class="quiet">Unrated steps are excluded from point totals. Overlap checks require a known scope.</p>':''}
     ${all([...Map.groupBy(steps,i=>i.phase)],([phase,items])=>`<section><h2>${esc(phase)}</h2>
       ${all(items.sort((a,b)=>a.order-b.order),i=>`<article>
         <div class="spread">${button(i.number+' · '+i.title,'open',i.id,'ref')}${statusText(i)}</div>
-        <p>${esc(i.context)}</p><small>${esc(owners(i))} · ${points(i)} · ${esc(i.scope.join(', ') || 'Scope unknown')}${i.doneWhen?'':' · Missing done criteria'}</small>
+        <p>${esc(i.context)}</p><small>${esc([owners(i),i.points?points(i):'',...i.scope].filter(Boolean).join(' · '))}</small>
+        ${i.doneWhen?'<p><b>Done when</b> · '+esc(i.doneWhen)+'</p>':'<small> · Missing done criteria</small>'}
         ${i.decision?`<p class="warn">${esc(i.decisionFor)} · ${esc(i.decision)}</p>`:''}
         ${i.blockedBy.length?`<p class="bad">${esc(i.blockedBy.join(' · '))}</p>`:''}
         ${i.progressHtml||''}

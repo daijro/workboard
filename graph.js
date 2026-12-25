@@ -1,9 +1,11 @@
-export const state = i => i.decision ? 'Needs user' : i.stage==='Paused' ? 'Paused' : i.blockedBy.length?'Completion blocked':i.stage==='Open'?'Idle':i.stage
+export const state = i => i.decision ? 'Needs user' : ['Paused','In progress','Done'].includes(i.stage) ? i.stage : i.blockedBy.length?'Completion blocked':i.stage==='Open'?'Idle':i.stage
 export const colors = {'Needs user':'#fbbf24','Completion blocked':'#f87171','In progress':'#f5f5f5',Idle:'#8a8a8a',Done:'#4ade80',Paused:'#b9a9d8',Review:'#b9a9d8'}
 
 export function rebuildGraph(board) {
   const safe = s => s.replace(/[^\p{L}\p{N} ._-]/gu,' ')
-  const repos = Object.keys(board.repos)
+  const used = new Set(board.items.flatMap(i=>i.scope.map(path=>path.split('/')[0])))
+  for (const repo of used) for (const dep of board.repos[repo].needs) used.add(dep)
+  const repos = Object.keys(board.repos).filter(repo=>used.has(repo))
   const lines = ['flowchart LR']
   for (const [n,repo] of repos.entries()) {
     lines.push(`r${n}["Repo ${safe(repo)}"]`)

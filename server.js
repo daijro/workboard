@@ -137,8 +137,10 @@ export function serve({file=':memory:',shared,vite}={}) {
       const port = server.address().port
       if (locked) {
         check(req.headers.host==='127.0.0.1:'+port)
+        const target=req.url.split('?')[0]
         const openLogin = req.method === 'GET' && req.headers['sec-fetch-mode']==='navigate' &&
-          req.headers['sec-fetch-dest']==='document' && ['/',shared.home].includes(req.url.split('?')[0])
+          req.headers['sec-fetch-dest']==='document' && (['/',shared.home].includes(target) ||
+          target.startsWith('/docs/') || target.startsWith(shared.home+'docs/'))
         check(openLogin || !req.headers['sec-fetch-site'] || ['none','same-origin'].includes(req.headers['sec-fetch-site']))
       }
       if (!shared) check(['127.0.0.1','localhost'].some(h => req.headers.host === h + ':' + port))

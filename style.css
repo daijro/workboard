@@ -87,3 +87,5 @@ nav .attention{color:var(--warn)}
 .reading article .ref{text-align:left;font:600 16px Sora,system-ui;text-decoration:none}
 .reading article .ref:hover{text-decoration:underline}
 .reading article{overflow-wrap:anywhere}
+.excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#graph{max-height:75vh;margin:12px 0;overscroll-behavior:contain}

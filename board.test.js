@@ -1,3 +1,4 @@
+import { state } from './graph.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -296,7 +297,10 @@ test('Owner preview rejects unauthenticated data requests, hostile origins and h
   const file=folder+'/private.sqlite'
   const {db}=openProjects(file,shared)
   const password=randomBytes(24).toString('hex')
-  enroll(db,password)
+  const first=randomBytes(24).toString('hex')
+  enroll(db,first)
+  assert.throws(()=>enroll(db,password),/already set/)
+  enroll(db,password,first)
   db.close()
   const server=serve({file,shared}).listen(0,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve))
@@ -356,6 +360,8 @@ test('Step preview, repeat, dependency cycles, private export and board conflict
   assert.equal(apply().unchanged.length,27)
   const one=view(p,mira).items.find(i=>i.number==='40')
   assert.equal(one.points,null)
+  assert.equal(state(one),'Needs user')
+  assert.equal(state({...one,stage:'In progress',decision:''}),'In progress')
   assert.equal(one.doneWhen,'')
   assert.deepEqual(one.blockedBy,['Decision from Leon','Step 1'])
   assert.throws(()=>run(p,atlas,'claim',{id:one.id}),/Step 1/)
