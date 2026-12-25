@@ -160,8 +160,9 @@ test('Different organisations, name binding, web-only delegation and thread revo
 })
 test('Only the person can publish their draft. Context travels with the handoff.', () => {
   const p = example()
-  const doc = {background:'Route planner',repositories:'Map',connections:'A uses C',decisions:'Miles',preferences:'Round down',verification:'Run map tests',next:'Check station data'}
-  assert.throws(() => run(p,scout,'draft_docs',{...doc,background:'confidential'}))
+  const doc = {title:'Route planner',text:'Everything about miles.\n\nRound down.',items:[1]}
+  assert.throws(() => run(p,scout,'draft_docs',{...doc,text:'confidential'}),/confidential/)
+  assert.throws(() => run(p,scout,'draft_docs',{...doc,items:[99]}),/Unknown item/)
   const {ref} = run(p,scout,'draft_docs',doc)
   assert.equal(view(p,mira).drafts.length,1)
   assert.doesNotMatch(JSON.stringify(view(p,atlas)),/Round down/)
@@ -172,7 +173,9 @@ test('Only the person can publish their draft. Context travels with the handoff.
   run(p,scout,'handoff',handoff)
   const ctx = run(p,atlas,'context',{id:1})
   assert.equal(ctx.latestHandoff.next,handoff.next)
-  assert.equal(ctx.docs.at(-1).preferences,doc.preferences)
+  assert.equal(ctx.docs.at(-1).text,doc.text)
+  assert.equal(run(p,atlas,'context',{id:3}).docs.length,0)
+  assert.deepEqual(view(p,atlas).docs.at(-1).items,[1])
 })
 
 test('Private details stay out of web, docs, search, MCP and live updates after withdrawal', async t => {

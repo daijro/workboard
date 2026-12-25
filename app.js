@@ -9,7 +9,6 @@ const all = (list,fn) => list.map(fn).join('')
 const split = value => value.split(',').map(s => s.trim()).filter(Boolean)
 const tabs = ['Board','Dependencies','Docs','Activity','Agents']
 const handoff = {done:'What’s done',left:'What’s left',tested:'How it was tested',risks:'Risks',branchOrPR:'Branch or PR',next:'Next step'}
-const sections = {background:'Background',repositories:'Repositories',connections:'Connections',decisions:'Decisions',preferences:'Preferences',verification:'Verification',next:'Next steps'}
 const item = id => board.items.find(i => i.id === Number(id))
 const who = a => (a.agent==='Web' ? [a.person] : [a.person,a.agent,a.thread]).map(esc).join(' · ')
 const when = time => new Date(time).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
@@ -248,13 +247,15 @@ function render() {
   if (tab==='Dependencies') graph()
   if (active.id==='search' && $('#search')) {$('#search').focus();$('#search').setSelectionRange(cursor,cursor)}
 }
+const docLink = d => `<a class="line" href="docs/_board/${board.docs.indexOf(d)+1}">${esc(d.title)}<small>${facts([d.author.person,when(d.at)])}</small></a>`
 function docsPage() {
   main.innerHTML=`<div class="reading"><div class="spread"><h1>Drafts</h1><a href="docs/">Read the docs</a></div>
     <p>A draft is private until you publish it to everyone on this project. Check it for private details first.</p>
-    ${button('New draft','draft')}
-    ${all(board.drafts,d=>`<section>${entries(sections,d)}
+    ${button('New page','draft')}
+    ${all(board.drafts,d=>`<section><h2>${esc(d.title)}</h2>${d.items.some(item)?`<p>About ${all(d.items.filter(item),id=>button(item(id).title,'open',id,'ref')+' ')}</p>`:''}
+    <pre>${esc(d.text)}</pre>
     <div class="row actions">${button('Publish','publish',d.ref,'primary')}${button('Discard','discard',d.ref)}</div></section>`)}
-    ${board.docs.length?`<section><h2>Published</h2>${all(board.docs,(d,n)=>`<a class="line" href="docs/_board/${n+1}">${esc(d.author.person)}<small>${when(d.at)}</small></a>`)}</section>`:''}</div>`
+    ${board.docs.length?`<section><h2>Published</h2>${all(board.docs,docLink)}</section>`:''}</div>`
 }
 async function graph() {
   const {renderDiagrams} = await import('./diagrams.js')
@@ -326,6 +327,7 @@ function detail(id,refresh=false) {
   const open=refresh ? [...dialog.querySelectorAll('details')].map(d=>d.open) : []
   const comments=history.filter(a=>a.action==='note'), log=history.filter(a=>a.action!=='note')
   const done=list.filter(c=>c.stage==='Done').length
+  const pages=board.docs.filter(d=>[i,...list].some(c=>d.items.includes(c.id)))
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && 'Confidential',claim(i),i.until && 'until '+when(i.until)])}</small></div>
@@ -339,6 +341,7 @@ function detail(id,refresh=false) {
     ${hand?'<h2>Handoff</h2>'+entries(handoff,hand):''}
     ${i.doneWhen?`<h2>Done when</h2><p>${esc(i.doneWhen)}</p>`:''}
     ${i.issues.length||i.links?.length||i.tags.length?`<div class="row">${all(i.issues,issueLink)}${all(i.links||[],l=>`<a rel="noreferrer" href="${esc(l.url)}">${esc(l.title)}</a>`)}${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</div>`:''}
+    ${pages.length?`<h2>Docs</h2>${all(pages,docLink)}`:''}
     <div class="row actions">
     ${eligible?button('Claim','claim',id,'primary'):''}
     ${i.mine?button('Post update','progress',id,'primary')+button('Finish','finish',id)+button('Hand off','handoff',id)+button('Pause or ask','hold',id):''}
@@ -405,6 +408,7 @@ document.addEventListener('submit',async event=>{
     args.blockers=args.blockers.map(Number)
     args.confidential=el.elements.confidential.checked
   }
+  if (name==='draft_docs') args.items=split(args.items).map(Number)
   if (name==='hold') for (const k of ['reason','decisionFor','decision']) if (!args[k]) delete args[k]
   if (name==='move' && args.before) args.before=Number(args.before)
   if (name==='access') args={id:args.id,...JSON.parse(args.target),allow:true}
@@ -448,7 +452,7 @@ document.addEventListener('click',async event=>{
     if (cmd==='answer') return show('Your answer',form(cmd,field('text',item(id).decision,'','area'),'Save',id),id)
     if (cmd==='hold') return show('Pause or ask',form(cmd,'<label>State<select name="state">'+options(['Paused','Blocked','Open'])+'</select></label>'+field('reason','Reason for pause or block','','area','')+field('decisionFor','Decision needed from','','text','')+field('decision','Question · required for Open','','area',''),'Release claim',id),id)
     if (cmd==='import') return show('Preview steps',form('preview','<input type="file" aria-label="Steps JSON" name="file" accept=".json" required>','Preview'))
-    if (cmd==='draft') return show('Draft project context',form('draft_docs',all(Object.entries(sections),([k,v])=>field(k,v,'','area')),'Save for private review'))
+    if (cmd==='draft') return show('New page',form('draft_docs',field('title','Title')+field('text','Everything worth keeping, in Markdown','','area','required rows="14"')+field('items','About these items · numbers, separated by commas','','text',''),'Save as draft'))
     if (cmd==='handoff') return show('Hand off for review',form(cmd,all(Object.entries(handoff),([k,v])=>field(k,v,'','area')),'Send to review',id),id)
     if (cmd==='finish') return show('Check completion','<p>'+esc(item(id).doneWhen)+'</p>'+form(cmd,field('tested','How did you verify it?','','area'),'Mark done',id),id)
     if (cmd==='progress') return show('Post progress',form(cmd,field('text','What changed?','','area'),'Update and renew claim',id),id)

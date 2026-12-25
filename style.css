@@ -10,6 +10,7 @@ b{font-weight:600;color:var(--text)}
 p{margin:0;white-space:pre-wrap}
 small,time,summary{font-size:12px;color:var(--quiet)}
 code{font:13px/1.5 "Droid Sans Mono",ui-monospace,monospace;color:var(--text);background:var(--surface);padding:2px 4px}
+pre{margin:0;font:inherit;white-space:pre-wrap;background:var(--box);border:1px solid var(--line);padding:16px;max-height:480px;overflow:auto}
 svg{width:16px;height:16px;flex-shrink:0;vertical-align:-3px}
 a{color:var(--text);text-underline-offset:3px}
 ol{list-style:none;margin:0;padding:0}
@@ -132,7 +133,8 @@ h1+.entry{margin-top:16px}
 .entry small{white-space:nowrap}
 .entry .spread{align-items:baseline}
 .line,.line:hover{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;height:auto;min-height:44px;padding:8px 0;border:0;border-bottom:1px solid var(--line);background:none;color:var(--text);text-align:left;white-space:normal}
-button.line:hover{background:var(--box)}
+.line:is(button,a):hover{background:var(--box)}
+a.line{text-decoration:none}
 .line span small{display:block}
 dl{display:grid;grid-template-columns:128px 1fr;gap:8px 16px;margin:0}
 dt{color:var(--quiet)}

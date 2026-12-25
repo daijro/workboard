@@ -30,12 +30,11 @@ export function example() {
   run(p,b,'handoff',{id:7,done:'Added platform walking time.',left:'Check overnight transfers.',tested:'Three daytime journeys passed.',risks:'A midnight crossing may reset the day.',branchOrPR:'transfer-times',next:'Check the last service against the first departure.'})
   run(p,b,'claim',{id:5})
   run(p,b,'progress',{id:5,text:'Checking imported names for trailing spaces.'})
-  p.docs.push({author:a,at:Date.now(),background:'Skyline helps riders plan and export a trip.',
-    repositories:'A renders the map. B builds the trip export. C owns station data.',
-    connections:'Both clients depend on C. Coordinate schema changes before updating consumers.',
-    decisions:'Use stable station IDs. Localized labels can change without changing a route.',
-    preferences:'Keep distances in metres until display. Preserve the original stop order.',
-    verification:'Compare one route on the map and in the export. Check IDs and order.',
-    next:'Start with an available checklist item. Read its latest progress before claiming.'})
+  p.docs.push({author:a,at:Date.now(),title:'How Skyline fits together',items:[1,2],
+    text:`Skyline helps riders plan and export a trip. A renders the map, B builds the trip export and C owns station data. Both A and B depend on C, so agree on schema changes before touching either.
+
+Use stable station IDs. Localized labels can change without changing a route. Keep distances in metres until display and preserve the original stop order.
+
+To check a change, compare one route on the map and in the export.`})
   return p
 }
