@@ -87,6 +87,7 @@ main:has(#lanes){flex:1;min-height:0;display:flex;flex-direction:column}
 .tile{display:grid;gap:8px;width:100%;height:auto;padding:12px;text-align:left;white-space:normal;background:var(--surface);border-color:var(--line);color:var(--soft)}
 .tile b{line-height:1.4}
 .why{font-size:13px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.points{white-space:nowrap}
 .meter{display:flex;gap:2px;height:4px}
 @media(pointer:fine){.box h2,.tile{cursor:grab}}
 .muuri-item-dragging,.muuri-item-releasing{z-index:3}

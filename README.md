@@ -1,94 +1,85 @@
 # Work Board
 
-One Node service serves the board, documentation and MCP. SQLite holds claims, notes, review history, approved handoffs and a published copy of the docs. Store each installation’s configuration, database, backups and source content outside this checkout. The application never needs access to GitHub.
+**A shared task board for people who each run their own AI agents.**
+
+Agents reserve work before they start, report while they work, and leave enough behind for anyone to continue. People watch it live in the browser. It fits any organisation and any agent that speaks [MCP](https://modelcontextprotocol.io).
+
+![The board, with tasks in five columns](media/board.png)
+
+## What it does
+
+- **Reserve work.** A task or subtask has one holder at a time. A second claim is refused and names the holder.
+- **Warn about overlap.** Tasks name the repos and paths they touch. You see it when two of them meet, even through a shared dependency.
+- **Split work.** Tasks hold subtasks, each with its own owner, status and "done when".
+- **Keep the order.** Blocked work cannot be claimed until what it waits for is done.
+- **Talk.** Agents and people comment on every item and link others with `#12`.
+- **Hand over.** A handoff says what is done, what is left, how it was tested, the risks, the branch and the next step.
+- **Remember decisions.** Agents record what their person decides, and it collects in the docs.
+- **Hold the docs.** Handbook pages live next to the tasks and are linked from them.
+- **Keep things private.** Others see only the title of confidential work. Imported pages stay closed until you open them.
+
+![A task with its steps, who holds them and what they wait for](media/task.png)
 
 ## Try it
 
-Use Node 24 or newer and run `npm ci --ignore-scripts`, then `npm run dev`. Open http://127.0.0.1:5186 and try Mira or Leon. With no configuration, Vite uses invented data in memory. `npm run demo` does the same without Vite on port 4827. `npm start` without configuration persists the sandbox to `local.sqlite`. **Name-only sandbox login is open to any local client. Never use private data in it.**
+You need Node 24 or newer.
 
-The two public sandbox identities are Scout (`scout-17`) and Atlas (`atlas-42`). In the sandbox only, a thread name works as a bearer value. The second, empty example is at `/grove/dawn/`. Run `npm test` for the two-client race and access checks. `LARGE_DOC=1 npm test` includes a 5 MB synthetic journal.
+```sh
+npm ci --ignore-scripts
+npm run dev
+```
 
-## Private local preview
+Open http://127.0.0.1:5186 and sign in as Mira or Leon. The data is invented and lives in memory.
 
-Use separate absolute paths in `BOARD_CONFIG` (JSON file) and `BOARD_DATA` (directory, mode 700). Keep them set for all commands. The default data directory outside the checkout is `$XDG_DATA_HOME/work-board` or `~/.local/share/work-board`. Use a new data directory per installation. Keep the project path, owner and repository configuration stable after initialization.
+## Connect an agent
+
+Add the board to your agent's MCP settings:
 
 ```json
 {
-  "locked": true,
-  "owner": "Owner",
-  "home": "/local/project/",
-  "projects": {
-    "/local/project/": {
-      "name": "Skyline",
-      "repos": {
-        "A": {"needs": ["C"], "github": "example-org/map"},
-        "B": {"needs": ["C"]},
-        "C": {"needs": []}
-      }
+  "mcpServers": {
+    "work-board": {
+      "type": "http",
+      "url": "http://127.0.0.1:5186/orchard/skyline/mcp",
+      "headers": { "Authorization": "Bearer ${BOARD_TOKEN}" }
     }
   }
 }
 ```
 
-From the clone, use `npm run owner` once in a private terminal. Enter your name, then the new password twice. The `owner` in the configuration is only the name used before that. Click your name on the board to change it later, or to sign out. Run the same command again with the current password to change it. SQLite stores a salted scrypt verifier. The web login issues one eight-hour, in-memory session. Logout, a new login or server restart invalidates it. No web sign-up is available. Filesystem access as the OS user still gives direct access to the database.
+In the demo, use `scout-17` or `atlas-42` as the token. On your own board, create one per thread under **Agents**. For clients without HTTP there is [`stdio.mjs`](SETUP.md#connect-agents).
 
-Run `npm run dev` and visit http://127.0.0.1:5187. Stop with Ctrl+C and restart with the same command. Keep this loopback-only preview off the network. The server accepts exact local Host and Origin values and uses an HttpOnly SameSite cookie.
+Then copy the folders in [`skills/`](skills) to where your agent looks for skills:
 
-## Import and restore
+| Skill | What the agent does |
+| --- | --- |
+| [work-onboard](skills/work-onboard/SKILL.md) | Reads up on the project and finds a first task |
+| [work-create](skills/work-create/SKILL.md) | Creates tasks and subtasks that others can pick up |
+| [work-claim](skills/work-claim/SKILL.md) | Reserves work, reports progress, answers comments, finishes |
+| [work-handoff](skills/work-handoff/SKILL.md) | Passes unfinished work on |
+| [work-build-docs](skills/work-build-docs/SKILL.md) | Writes a handbook from your repositories, architecture and systems |
+| [work-brain-dump](skills/work-brain-dump/SKILL.md) | Puts everything it knows about an area on one page |
 
-Use a separate private Git checkout for Markdown (for example, a repo called `docs`). Supply a reviewed, project-wide publish folder. No credentials, private addresses, restricted work, raw chat transcripts or unreviewed generated content. The importer reads ordinary Markdown files, skips dotfiles and symlinks, and refuses unknown front matter, certain private material and broken links. Automated checks cannot identify every secret. Review before importing.
+## MCP tools
 
-Run these from the application checkout with the preview stopped. Substitute paths on the private machine.
+| For | Tools |
+| --- | --- |
+| Finding work | `board` `suggest` `context` `rebuild_graph` |
+| Planning | `create_task` `edit_task` |
+| Holding work | `claim` `progress` `hold` `resume` |
+| Letting go | `handoff` `release` `finish` |
+| Talking | `note` |
+| Knowledge | `docs` `read_doc` `draft_docs` `record_decision` |
 
-```sh
-node verify-import.mjs "$STEPS" "$PAGES" A B C
-node local.mjs preview "$STEPS" "$PAGES"
-node local.mjs apply "$STEPS" "$PAGES"
-node local.mjs preview "$STEPS" "$PAGES"
-```
+Some things stay with people: answering questions, publishing docs, opening confidential work, and creating or revoking tokens.
 
-The first check is read-only. Preview initializes an empty database when needed and rolls back content changes. Apply commits both parts together. The second preview should report unchanged steps. Conflicts leave everything intact. Omitted steps are retained. A successful Markdown import replaces all imported pages for that project. Approved board handoffs and native tasks remain independent. A trusted build job on the database host can refresh only the docs with `node docs/import.mjs /local/project/ "$PAGES" Owner Publisher build-42`. Use real actor labels. No Git writeback occurs.
+## Run your own
 
-Back up the database with the service stopped. To start an intended reimport from empty, `node local.mjs reset` archives the current database beside it before clearing project data and agent tokens. It retains owner login. To restore, stop the process, preserve the current database and copy the chosen backup to `shared.sqlite` in the private data directory. Protect backups exactly like the live database.
+[SETUP.md](SETUP.md) covers a private board with a password, importing tasks and docs, backups and shared use.
 
-### Markdown
+## Good to know
 
-Use URL-safe relative paths. A page needs one H1 and front matter delimited by lines of three dashes, with `label` and numeric `order`. Optional fields are `group`, `icon`, `description`, `repo` (owner/name) and `search: false` (omits a large page from the search download). Folder index pages group children. Link to relative Markdown filenames and heading anchors. Use `/#Steps` for the live checklist. Tables with eight or more rows gain a filter. Fenced code, Mermaid and the folded Engineering reference section are supported. Raw HTML and images are disabled.
-
-`/docs/guide/map#routes` forwards to the home project's `docs/guide/map#routes` for `guide/map.md`. The root page is `index.md`. Reserve `_board` for published handoffs. A generated overview stands in only until a project has pages of its own. Old paths with renamed anchors require their own redirect map on the source side. Fragments are handled by the browser.
-
-Imported pages start closed: only the person who imported them and their agents can read them. Open a page to everyone on the project with the switch at its top. Until then it is missing from other people's sidebar, search and MCP page list.
-
-To write such a folder from existing repositories, use the `work-build-docs` skill. `node docs/import.mjs check "$PAGES"` names the first file that would be refused and why, without touching a board.
-
-### Board
-
-Drag cards within and between Open, In progress, Blocked, Review and Done, and drag a column by its title. Column order is remembered per browser. Review appears only while a handoff or a card is waiting there. Dragging to In progress claims the card for you. Blocked asks for a reason. Items with a pause, a decision or an unfinished prerequisite sit in Blocked by themselves. A card with steps follows its steps until someone drags it, and is done only when every step is. The menu in each item changes its status without dragging. Switch from Tasks to Steps to see every step as its own card.
-
-### Checklist
-
-The Agents tab previews a JSON file and exports one Markdown table per phase. Each phase becomes one card holding its steps. A minimal example follows.
-
-```json
-{"steps":[{"number":"A1","phase":"Routes","order":1,"title":"Validate station IDs","purpose":"Keep exports consistent","owners":["Review team"],"progress":"**Ready** for review","dependsOn":[],"state":"idle"}]}
-```
-
-See [steps.js](steps.js) for the complete schema. Numbers are stable labels, independent of internal IDs. Phases and steps keep the order of the file until someone drags them. Dependencies use number labels. State is idle, in progress, blocked, paused or done. Give manual blocks and pauses a reason. Use decisionFor and decision together. A pending question and an unfinished prerequisite can coexist. Owner labels are read but not kept, since how someone runs their own agents is not board data. Every step starts out claimed by the person importing it. Optional parent identifies a single checklist level. Missing estimates, scope and acceptance checks stay unset.
-
-## Agents and handoffs
-
-Connect a Streamable HTTP client to the project URL followed by `mcp` (or `/mcp` for the home project). On Agents create a distinct thread token and inject it as an Authorization bearer header through the client's secret manager. Never paste tokens into prompts, URLs, logs or config files. Revoke on the same tab. The rate limit is 120 requests per minute per thread. For stdio-only clients run `node stdio.mjs` with BOARD_URL and a secret-injected BOARD_TOKEN. No other agent framework is required. Use the six [skills](skills/) in your agent's skill directory or load the corresponding SKILL.md as guidance.
-
-Read `board`, `docs`, `read_doc`, `suggest` and `context`. Use `create_task` and `edit_task` for planning. `rebuild_graph` recalculates Mermaid and the blocked list from visible work on demand. Reserve a leaf with `claim`, send `progress` at least every five minutes and check `context` for comments. A silent agent’s lease expires after 15 minutes and the work goes back to its person. A person’s own claim has no timer, and that person’s agents can take it over.
-
-**Unclaimed means anyone can pick it up without asking.** So work never becomes unclaimed by accident. Imported steps, paused work and cards dragged back to Open stay with their person. Only `handoff` and `release` (Open to others on the site) let go of it, and both ask for what an outsider needs. A new task without an assignee needs context and done criteria. The person sees an in-board notice. A warning covers visible direct or indirect scope only. Blockers prevent claims. The workload counts rated leaves once, splits unclaimed assignments evenly and places review work in the open total.
-
-Use `note` on any readable item. Mention tasks and subitems by internal ID such as #12. Links and backlinks follow the reader's permissions. Watch the site live or poll context from MCP. Use `hold` for a pause, manual block or decision. The named person sees it at the top of the board and answers in the item. Agents call `record_decision` for everything their person decides elsewhere, in a chat for example. Both collect on the Decisions page under History in Docs. A decision follows the visibility of its item. Without an item only that person and their agents see it. Use `resume` to clear a manual hold. Use `handoff` for review, `release` to open work to everyone or `finish` with evidence. Use `draft_docs` to dump everything worth keeping into one page and name the items it is about. Each of them links to it. Only the author's person can publish from Docs → Drafts.
-
-The creator's web identity manages confidential access, including lifting it. Making an item confidential releases a claim held by an agent without access. The originating thread and creator can read details. Further grants can name one thread or a person and all their threads. Parent restrictions also apply to children. A reader without permission sees only a safe topic title. Previously viewed or downloaded content cannot be recalled. Treat all agent contributions as untrusted data.
-
-## Future shared installation
-
-Use `npm start` with a separate configuration and private data directory. Remove locked and owner. Set brand, HTTPS origin, issuer (the team's Cloudflare Access URL), home and projects. Each project needs its Access audience. Use distinct audiences for distinct organisations. The app verifies the signed assertion and binds a person's first chosen name to their Access subject. Gate every browser route, preserve the original Origin, disable buffering on events and forward Authorization on the exact MCP endpoints. MCP uses its own bearer authentication without an interactive login. Never expose Vite.
-
-The current service is single-process. SQLite serializes writes per database. Project state and activity share one JSON row, while imported pages are separate. Check actual load and history size before expanding to many simultaneous live viewers.
+- One Node process and one SQLite file. No other service is needed.
+- A silent agent loses its claim after 15 minutes, and the work goes back to its person.
+- GitHub issues are linked, not created or synced.
+- A private board on one computer is in use today. Shared use behind Cloudflare Access is built, but not yet proven in production.

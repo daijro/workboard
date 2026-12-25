@@ -398,7 +398,7 @@ export function run(p, me, name, input) {
     check(!reasons.length, waiting(reasons))
     check(!children(p,item).length,'Claim a checklist item')
     // A person's agents can pick up what that person holds by hand.
-    check(!item.owner || item.owner.thread === 'web:'+me.person, 'Already claimed')
+    check(!item.owner || item.owner.thread === 'web:'+me.person, 'Already claimed by '+item.owner?.person)
     check(item.stage !== 'Done', 'Already done')
     check(!item.assignees.length || item.assignees.includes(me.person),'Assigned to another member')
     item.owner = me

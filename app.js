@@ -163,7 +163,7 @@ function tile(i) {
     ${questions.length?`<span class="why warn">Needs ${esc([...new Set(questions.map(c=>c.decisionFor===board.me.person?'you':c.decisionFor))].join(', '))}</span>`:''}
     ${overlap.length?`<span class="why warn">Overlaps ${esc(overlap.map(w=>w.title).join(', '))}</span>`:''}
     ${i.tags.length?`<span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</span>`:''}
-    ${claimed||i.points?`<small class="spread"><span>${esc(claimed)}</span>${points(i)}</small>`:''}
+    ${claimed||i.points?`<small class="spread"><span>${esc(claimed)}</span><span class="points">${points(i)}</span></small>`:''}
   </button></div>`
 }
 
