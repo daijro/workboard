@@ -110,7 +110,7 @@ function sidebar(groups, current, root) {
   function rows(items) {
     return items.map((item,i) => {
       const group = item.page.group
-      const heading = group && group !== items[i-1]?.page.group ? '<li><p>'+esc(group)+'</p></li>' : ''
+      const heading = group && group !== items[i-1]?.page.group ? '<li class="nav-heading">'+esc(group)+'</li>' : ''
       return heading+row(item)
     }).join('')
   }
@@ -193,7 +193,7 @@ export const searchIndex = site => JSON.stringify(site.pages.filter(page=>page.s
 }));
 
 // Only deliberately published context enters navigation, rendering and search.
-export function handbook({name,docs,repos},root='',brand='Work Board') {
+export function handbook({name,docs,repos,decisions=[]},root='',brand='Work Board') {
   const files = []
   function add(label,group,content) {
     const n = files.length
@@ -207,7 +207,12 @@ export function handbook({name,docs,repos},root='',brand='Work Board') {
   const headings = {background:'Background',repositories:'Repositories',connections:'Connections',decisions:'Decisions',preferences:'Preferences',verification:'Verification',next:'Next steps'}
   docs.forEach((d,n)=>add((n+1)+' · '+d.author.person,'Member handoffs',
     Object.entries(headings).map(([key,label])=>'## '+label+'\n\n'+d[key]).join('\n\n')))
-  return buildSite(files,{name,footer:brand+' · '+name,base:root+'docs/_board/'})
+  // Answers are typed on the board, so they appear as literal text and never as Markdown.
+  const literal = text => text.replace(/\s+/g,' ').replace(/[!-/:-@[-`{-~]/g,'\\$&')
+  const shared = decisions.filter(d => !forbidden.test(d.title+' '+d.text))
+  if (shared.length) files.push({file:'decisions.md',raw:`---\nlabel: Decisions\ngroup: History\norder: ${files.length}\n---\n# Decisions\n\n`+
+    shared.toReversed().map(d=>`## ${literal(d.title)}\n\n${literal(d.text)}\n\n${literal(d.person)} · ${new Date(d.at).toISOString().slice(0,10)}`).join('\n\n')})
+  return buildSite(files,{name,footer:[...new Set([brand,name])].join(' · '),base:root+'docs/_board/'})
 }
 
 export function navigation(read) {

@@ -7,7 +7,7 @@ const main = $('main'), dialog = $('dialog')
 const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const all = (list,fn) => list.map(fn).join('')
 const split = value => value.split(',').map(s => s.trim()).filter(Boolean)
-const tabs = ['Board','Decisions','Dependencies','Docs','Activity','Agents']
+const tabs = ['Board','Dependencies','Docs','Activity','Agents']
 const handoff = {done:'What’s done',left:'What’s left',tested:'How it was tested',risks:'Risks',branchOrPR:'Branch or PR',next:'Next step'}
 const sections = {background:'Background',repositories:'Repositories',connections:'Connections',decisions:'Decisions',preferences:'Preferences',verification:'Verification',next:'Next steps'}
 const item = id => board.items.find(i => i.id === Number(id))
@@ -200,6 +200,7 @@ function boardPage() {
     ${tags.length?`<select id="filter" aria-label="Tag"><option value="">All tags</option>${options(tags)}</select>`:''}
     ${button('New task','new','','primary')}</div>
     ${lapsed?`<p class="notice">An agent stopped reporting, so its claim was released. Its last progress is saved. ${button(item(lapsed.id).title,'open',lapsed.id,'ref')}</p>`:''}
+    ${all(board.items.filter(i=>i.decision && i.decisionFor===board.me.person),i=>`<p class="notice warn">Needs your answer · ${esc(i.decision)} ${button(i.title,'open',i.id,'ref')}</p>`)}
     <div class="lanes-scroll"><div id="lanes"></div></div><div id="restricted"></div>`
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',(b.dataset.id==='steps')===steps)
   if (tags.length) {
@@ -237,19 +238,7 @@ function render() {
   const cursor=active.selectionStart
   $('#member').textContent=board.me.person
   $('nav').innerHTML=all(tabs,t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${t}</button>`)
-  const questions=board.items.filter(i=>i.decision)
-  const mine=questions.filter(i=>i.decisionFor===board.me.person)
-  if (questions.length) {
-    const node=$('nav [data-id=Decisions]')
-    node.textContent+=' '+questions.length
-    node.className='attention'
-  }
   if (tab==='Board') boardPage()
-  if (tab==='Decisions') {
-    const list = items => all(items,i=>`<button class="line" data-do="open" data-id="${i.id}"><span>${esc(i.title)}<small>${esc(i.decision)}</small></span><small>${esc(i.decisionFor)}</small></button>`) || '<p>Nothing is waiting.</p>'
-    main.innerHTML='<div class="reading"><h1>Decisions</h1><section><h2>Waiting for you</h2>'+list(mine)+'</section>'+
-      (questions.length>mine.length?'<section><h2>Waiting for others</h2>'+list(questions.filter(i=>!mine.includes(i)))+'</section>':'')+'</div>'
-  }
   if (tab==='Activity') main.innerHTML='<div class="reading"><h1>Activity</h1>'+activity(board.activity)+'</div>'
   if (tab==='Agents') {
     agentsPage()

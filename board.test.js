@@ -188,6 +188,15 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   }
   const {id} = await action('create_task',{...work,confidential:true,issues:['A#123456']})
   await action('note',{id,text:'zebra private note'})
+  for (const [target,answer] of [[id,'zebra answer'],[2,'Use [stops](missing.md) <b>first</b>'],[3,'See /home/robin']]) {
+    await action('claim',{id:target})
+    await action('hold',{id:target,state:'Open',decisionFor:'Mira',decision:'Which order?'})
+    await action('answer',{id:target,text:answer})
+  }
+  const decided = person => fetch(url+'docs/_board/decisions',{headers:{cookie:'member='+person}}).then(r=>r.text())
+  assert.match(await decided('Mira'),/zebra answer/)
+  assert.match(await decided('Leon'),/Which order\? — Use \[stops\]\(missing\.md\) &lt;b&gt;first/)
+  assert.doesNotMatch(await decided('Leon'),/zebra|robin/)
   const client = new Client({name:'test',version:'1'})
   await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer atlas-42'}}}))
   t.after(()=>client.close())

@@ -231,7 +231,10 @@ export function serve({file=':memory:',shared,vite}={}) {
         return result
       })
       if (req.method === 'GET' && route.startsWith('docs/')) {
-        const site = handbook({name:projects[path].name,...dispatch('docs',{})},path,brand)
+        const {items,activity} = dispatch('board',{})
+        const decisions = activity.filter(a => a.action === 'decision answered')
+          .map(({id,text,at,actor}) => ({title:items.find(i => i.id === id).title,text,at,person:actor.person}))
+        const site = handbook({name:projects[path].name,...dispatch('docs',{}),decisions},path,brand)
         const imported = navigation(db.prepare('SELECT meta FROM pages WHERE path=?').all(path)
           .map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
         // The generated overview only stands in until the project has its own pages.
@@ -249,7 +252,12 @@ export function serve({file=':memory:',shared,vite}={}) {
         const page = current || (route === 'docs/' ? site.pages[0] : site.pages.find(p => p.route === path+route))
         check(page)
         site.pages.unshift(...imported.pages)
-        site.groups.unshift(...imported.groups)
+        for (const own of site.groups) {
+          const same = imported.groups.find(g => g.group === own.group)
+          if (same) same.items.push(...own.items)
+          else imported.groups.push(own)
+        }
+        site.groups = imported.groups
         return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page,path,brand))
       }
       if (req.method === 'GET' && route === 'events') {
