@@ -2,7 +2,7 @@ const bundle = new URL('./mermaid.js', import.meta.url);
 
 let ready;
 let generation = 0;
-function loadMermaid() {
+export function loadMermaid() {
   return ready ??= new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = bundle;

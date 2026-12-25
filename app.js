@@ -82,6 +82,7 @@ async function connect() {
   $('#project').textContent=board.name===board.brand ? '' : board.name
   $('header strong').textContent=document.title=board.brand
   render()
+  window.requestIdleCallback?.(()=>import('./diagrams.js').then(d=>d.loadMermaid()).catch(()=>{}))
   stream = new EventSource('events')
   stream.onerror = () => {
     $('#status').textContent='Reconnecting'
@@ -103,6 +104,7 @@ async function connect() {
 const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 200
 // shortcut: touch screens scroll instead of dragging. The status menu in each item does the same job there.
 const canDrag = matchMedia('(pointer:fine)').matches
+const scrolls={}
 let grids=[], stepGrid, dragging=false, justDragged=false
 function sortable(el,options,drop) {
   return new Muuri(el,{dragEnabled:canDrag,dragStartPredicate:{distance:6},dragCssProps:{touchAction:'auto'},
@@ -170,22 +172,27 @@ function drawLanes() {
   $('#lanes').innerHTML = all(shown,s=>{
     const tasks = cards.filter(i=>lane(i)===s)
     return `<section class="lane" data-stage="${s}" aria-label="${s}"><div class="box">
-      <h2 class="spread">${s}<small>${tasks.length}</small></h2><div class="cards">${all(tasks,tile)}</div></div></section>`
+      <h2 class="spread">${s}<small>${tasks.length}</small></h2><div class="scroll"><div class="cards">${all(tasks,tile)}</div></div></div></section>`
   })
   const columns = sortable('#lanes',{dragHandle:'h2',layoutOnInit:true},()=>{
     saved('lanes',columns.getItems().map(i=>i.getElement().dataset.stage))
     render()
   })
   const cardGrids = [...document.querySelectorAll('.cards')].map(el=>
-    sortable(el,{dragContainer:document.body,dragSort:()=>cardGrids,dragAutoScroll:{targets:[{element:window,axis:Muuri.AutoScroller.AXIS_Y},{element:$('.lanes-scroll'),axis:Muuri.AutoScroller.AXIS_X}]}},dropped=>{
+    sortable(el,{dragContainer:document.body,dragSort:()=>cardGrids,dragAutoScroll:{targets:i=>[{element:i.getGrid().getElement().parentElement,axis:Muuri.AutoScroller.AXIS_Y},{element:$('.lanes-scroll'),axis:Muuri.AutoScroller.AXIS_X}]}},dropped=>{
       const id=Number(dropped.getElement().dataset.id), order=ids(dropped.getGrid())
       const stage=dropped.getGrid().getElement().closest('.lane').dataset.stage, before=order[order.indexOf(id)+1]
       return stage===lane(item(id)) ? move({id,before}) : setStage(id,stage,before)
     }).on('dragInit',i=>{
       i.getElement().style.width=i.getWidth()+'px'
-    }).on('layoutStart',()=>queueMicrotask(()=>columns.refreshItems().layout(true))))
+    }))
   grids = [columns,...cardGrids]
   cardGrids.forEach(g=>g.layout(true))
+  for (const el of document.querySelectorAll('.scroll,.lanes-scroll')) {
+    const key=el.closest('.lane')?.dataset.stage || 'across'
+    el.scrollTop=el.scrollLeft=scrolls[key] || 0
+    el.onscroll=()=>scrolls[key]=el.scrollTop || el.scrollLeft
+  }
   $('#restricted').innerHTML=all(board.restricted.filter(t=>t.toLowerCase().includes(search.toLowerCase())),t=>`<p>Restricted · ${esc(t)}</p>`)
 }
 
@@ -257,35 +264,38 @@ function docsPage() {
     <div class="row actions">${button('Publish','publish',d.ref,'primary')}${button('Discard','discard',d.ref)}</div></section>`)}
     ${board.docs.length?`<section><h2>Published</h2>${all(board.docs,docLink)}</section>`:''}</div>`
 }
+// Keep the last drawing, so revisits and unrelated board changes do not draw it again.
+let drawn={}
 async function graph() {
-  const {renderDiagrams} = await import('./diagrams.js')
-  if (tab!=='Dependencies') return
-  main.innerHTML='<h1>Dependencies</h1><p>An arrow points from what comes first to what waits for it.</p><div class="prose" id="graph"><div class="drawing"></div></div>'
-  $('#graph .drawing').textContent=rebuildGraph(board).mermaid
+  const source=rebuildGraph(board).mermaid
+  if (!$('#graph')) main.innerHTML='<h1>Dependencies</h1><p>An arrow points from what comes first to what waits for it.</p><div class="row zoom"></div><div class="prose" id="graph"><div class="drawing"></div></div><section id="stuck"></section>'
   const stuck=board.items.filter(i=>i.blockedBy.length && i.stage!=='Done')
-  if (stuck.length) main.insertAdjacentHTML('beforeend','<section class="reading"><h2>Waiting</h2>'+all(stuck,i=>`<button class="line" data-do="open" data-id="${i.id}"><span>${esc(i.title)}<small>${named(waiting(i.blockedBy))}</small></span></button>`)+'</section>')
-  const container=$('#graph')
-  await renderDiagrams()
-  const svg=container.querySelector('svg')
-  if (!svg || !container.isConnected) return
-  const width=svg.viewBox.baseVal.width
-  let zoom=1
-  const controls=document.createElement('div')
-  controls.className='row zoom'
-  const resize=factor=>{
-    zoom=Math.max(.1,Math.min(4,factor))
+  $('#stuck').innerHTML=stuck.length ? '<h2>Waiting</h2>'+all(stuck,i=>`<button class="line" data-do="open" data-id="${i.id}"><span>${esc(i.title)}<small>${named(waiting(i.blockedBy))}</small></span></button>`) : ''
+  const container=$('#graph'), drawing=container.firstElementChild
+  if (drawing.dataset.source===source) return
+  drawing.dataset.source=source
+  drawing.innerHTML ||= drawn.svg || '<p>Drawing the graph…</p>'
+  if (drawn.source!==source) {
+    await (await import('./diagrams.js')).renderDiagrams()
+    if (!container.isConnected || drawing.dataset.source!==source) return
+    if (drawing.dataset.error) return drawing.innerHTML='<p>The graph could not be drawn. Reload to try again.</p>'
+    drawn={source,svg:drawing.innerHTML,zoom:drawn.zoom}
+  }
+  const svg=drawing.querySelector('svg'), width=svg.viewBox.baseVal.width
+  const resize=zoom=>{
+    drawn.zoom=zoom && Math.max(.1,Math.min(4,zoom))
     svg.style.minWidth='0'
     svg.style.maxWidth='none'
-    svg.style.width=width*zoom+'px'
+    svg.style.width=drawn.zoom ? width*drawn.zoom+'px' : `min(100%,${width}px)`
   }
-  for (const [label,factor] of [['Zoom out',.8],['Zoom in',1.25],['Fit width',0],['Actual size',1]]) {
+  const now=()=>svg.getBoundingClientRect().width/width
+  $('.zoom').replaceChildren(...[['Zoom out',()=>now()*.8],['Zoom in',()=>now()*1.25],['Fit',()=>0],['Actual size',()=>1]].map(([label,zoom])=>{
     const control=document.createElement('button')
     control.textContent=label
-    control.onclick=()=>resize(factor===0?container.clientWidth/width:factor===1?1:zoom*factor)
-    controls.append(control)
-  }
-  container.before(controls)
-  resize(Math.min(1,container.clientWidth/width))
+    control.onclick=()=>resize(zoom())
+    return control
+  }))
+  resize(drawn.zoom)
 }
 
 function show(title,html,id,mode='form') {

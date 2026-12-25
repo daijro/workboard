@@ -175,6 +175,8 @@ export function serve({file=':memory:',shared,vite}={}) {
         const content = route ? readFileSync(file) : readFileSync(file,'utf8').replaceAll('Work Board',locked?'Work Board':brand)
           .replace('Your name<input name="name"',locked?'Owner password<input type="password" name="password"':'Your name<input name="name"')
           .replace('autocomplete="name" maxlength="64"',locked?'autocomplete="current-password" maxlength="256"':'autocomplete="name" maxlength="64"')
+        // 3.5 MB of public library code. Everything else stays uncached.
+        if (route === 'mermaid.js') res.setHeader('Cache-Control','private, max-age=86400')
         return res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'}).end(content)
       }
       const isMcp = route === 'mcp'
