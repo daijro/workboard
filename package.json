@@ -1,5 +1,5 @@
 {
-  "name": "swarm-board",
+  "name": "work-board",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "jose": "^6.3.1",
     "mermaid": "^11.17.2",
     "zod": "^4.6.7"
   }

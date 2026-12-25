@@ -10,7 +10,7 @@ test('Two people race through MCP while the site watches', async t => {
   await new Promise(resolve => server.once('listening',resolve))
   t.after(() => {server.close(); server.closeAllConnections()})
   const url = 'http://127.0.0.1:'+server.address().port+'/orchard/skyline/'
-  const events = await fetch(url+'events')
+  const events = await fetch(url+'events',{headers:{cookie:'member=Mira'}})
   const stream = events.body.pipeThrough(new TextDecoderStream()).getReader()
   t.after(() => stream.cancel())
   let buffer = ''
@@ -119,4 +119,49 @@ test('Checklists split work, inherit named blockers, preserve progress after sil
   assert.equal(view(p,atlas).notices.at(-1).action,'claim expired')
   assert.equal(view(p,atlas).activity.at(-2).text,'saved')
   run(p,other,'claim',{id})
+})
+
+import { join, human, identify } from './members.js'
+test('Different organisations, name binding, web-only delegation and thread revocation', async t => {
+  const server = serve().listen(0,'127.0.0.1')
+  await new Promise(resolve => server.once('listening',resolve))
+  t.after(() => {server.close();server.closeAllConnections()})
+  const url = 'http://127.0.0.1:'+server.address().port
+  const post = (path,body,headers={}) => fetch(url+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)})
+  const cookie = {cookie:'member=Mira'}
+  assert.equal((await post('/grove/dawn/action',{name:'board',args:{}},cookie)).status,401)
+  assert.equal((await post('/grove/dawn/mcp',{},{authorization:'Bearer scout-17'})).status,401)
+  await post('/grove/dawn/login',{name:'Mira'})
+  const otherBoard = await (await post('/grove/dawn/action',{name:'board',args:{}},cookie)).json()
+  assert.equal(otherBoard.items.length,0)
+  assert.equal(otherBoard.agents.length,0)
+  const p = example()
+  p.members = []
+  join(p,'June','first')
+  assert.throws(() => join(p,'June','second'))
+  assert.throws(() => join(p,'Alias','first'))
+  assert.equal(identify(p,'Bearer scout-17',false),undefined)
+  human(p,mira,'reserve',{thread:scout.thread,id:1})
+  assert.equal(view(p,scout).items[0].mine,true)
+  assert.throws(() => human(p,mira,'revoke',{thread:atlas.thread}))
+  human(p,mira,'revoke',{thread:scout.thread})
+  expire(p)
+  assert.equal(identify(p,'Bearer scout-17',true),undefined)
+  assert.equal(view(p,mira).items[0].stage,'Open')
+})
+test('Only the person can publish their draft. Context travels with the handoff.', () => {
+  const p = example()
+  const doc = {background:'Route planner',repositories:'Map',connections:'A uses C',decisions:'Miles',preferences:'Round down',verification:'Run map tests',next:'Check station data'}
+  assert.throws(() => run(p,scout,'draft_docs',{...doc,background:'confidential'}))
+  const {ref} = run(p,scout,'draft_docs',doc)
+  assert.equal(view(p,mira).drafts.length,1)
+  assert.doesNotMatch(JSON.stringify(view(p,atlas)),/Round down/)
+  assert.throws(() => run(p,scout,'publish',{ref}))
+  assert.throws(() => human(p,{...atlas,thread:'web:Leon'},'publish',{ref}))
+  human(p,mira,'publish',{ref})
+  run(p,scout,'claim',{id:1})
+  run(p,scout,'handoff',handoff)
+  const ctx = run(p,atlas,'context',{id:1})
+  assert.equal(ctx.latestHandoff.next,handoff.next)
+  assert.equal(ctx.docs[0].preferences,doc.preferences)
 })

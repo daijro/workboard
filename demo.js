@@ -6,8 +6,8 @@ export const demoAgents = [
 ]
 
 export function example() {
-  const p = { name: 'Skyline', people:['Mira','Leon'], items:[], activity:[],
-    repos:{ A:{needs:['C']}, B:{needs:['C']}, C:{needs:[]} } }
+  const p = { name: 'Skyline', people:['Mira','Leon'], items:[], activity:[], agents:structuredClone(demoAgents), docs:[], drafts:[],
+    repos:{ A:{needs:['C'],github:'orchard-example/map'}, B:{needs:['C'],github:'orchard-example/trips'}, C:{needs:[],github:'orchard-example/stations'} } }
   for (const [title, doneWhen, points, path] of [
     ['Add a route preview','A route opens with its distance and stops.',5,'A/map'],
     ['Export trip details','Download includes the shared route fields.',3,'B/export'],

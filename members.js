@@ -1,0 +1,65 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import { access, check, record, run, view } from './board.js'
+
+const label = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/)
+const digest = value => createHash('sha256').update(value).digest('hex')
+export const web = person => ({person,agent:'Web',thread:'web:'+person})
+
+export function join(p,name,subject) {
+  const person = label.parse(name)
+  const known = p.people.find(n => n.toLowerCase() === person.toLowerCase())
+  if (known) {
+    check(!subject || p.members.some(m => m.person === known && m.subject === subject))
+    return known
+  }
+  check(!subject || !p.members.some(m => m.subject === subject),'Use your existing name')
+  p.people.push(person)
+  if (subject) p.members.push({person,subject})
+  record(p,web(person),'joined')
+  return person
+}
+
+export function identify(p,auth,demo) {
+  if (!auth?.startsWith('Bearer ')) return
+  const value = auth.slice(7)
+  const found = p.agents.find(a => !a.revoked && (a.digest ? a.digest === digest(value) : demo && value === a.thread))
+  if (found) return {person:found.person,agent:found.agent,thread:found.thread}
+}
+
+export function human(p,me,name,args) {
+  if (name === 'access') return access(p,me,args)
+  if (name === 'register') {
+    const {agent,thread} = z.strictObject({agent:label,thread:label}).parse(args)
+    check(!p.agents.some(a => a.thread === thread),'Thread name already used')
+    const token = randomBytes(32).toString('base64url')
+    p.agents.push({person:me.person,agent,thread,digest:digest(token)})
+    record(p,me,'registered thread',null,{agent,thread})
+    return {token}
+  }
+  if (name === 'revoke' || name === 'reserve') {
+    const agent = p.agents.find(a => !a.revoked && a.person === me.person && a.thread === args.thread)
+    check(agent)
+    if (name === 'reserve') {
+      check(view(p,me).items.some(i => i.id === args.id))
+      const actor = {person:agent.person,agent:agent.agent,thread:agent.thread}
+      const result = run(p,actor,'claim',{id:args.id})
+      record(p,me,'reserved for thread',{id:args.id},{thread:agent.thread})
+      return {id:result.id,stage:result.stage}
+    }
+    agent.revoked = true
+    delete agent.digest
+    for (const item of p.items) if (item.owner?.thread === agent.thread) item.until = 0
+    record(p,me,'revoked thread',null,{thread:agent.thread})
+    return {}
+  }
+  if (name === 'publish' || name === 'discard') {
+    const draft = p.drafts.find(d => d.ref === args.ref && d.author.person === me.person)
+    check(draft)
+    if (name === 'publish') p.docs.push(draft)
+    p.drafts.splice(p.drafts.indexOf(draft),1)
+    record(p,me,name+' docs',null,{ref:draft.ref})
+    return {}
+  }
+  return run(p,me,name,args)
+}

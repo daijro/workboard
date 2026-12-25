@@ -3,11 +3,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { tools, check, Refused, expire, run, view } from './board.js'
-import { example, demoAgents } from './demo.js'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { identify, web, human, join } from './members.js'
+import { tools, check, Refused, expire, run } from './board.js'
+import { example } from './demo.js'
 
 async function mcp(req, res, dispatch, payload) {
-  const api = new McpServer({ name: 'swarm-board', version: '1.0.0' })
+  const api = new McpServer({ name: 'work-board', version: '1.0.0' })
   for (const [name, [description, inputSchema]] of Object.entries(tools)) {
     api.registerTool(name, { description, inputSchema }, args => {
       try {
@@ -42,10 +44,23 @@ const assets = {
   'mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js','text/javascript']
 }
 
-export function serve() {
-  const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE projects (path TEXT PRIMARY KEY, state TEXT NOT NULL)')
-  db.prepare('INSERT INTO projects VALUES (?,?)').run('/orchard/skyline/', JSON.stringify(example()))
+export function serve({file=':memory:',shared}={}) {
+  const db = new DatabaseSync(file)
+  db.exec('CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, state TEXT NOT NULL)')
+  const projects = shared?.projects ?? {'/orchard/skyline/':example(),'/grove/dawn/':{
+    name:'Dawn',people:[],items:[],activity:[],agents:[],docs:[],drafts:[],repos:{D:{needs:[]}}
+  }}
+  const keys = shared && createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer))
+  for (const [path,config] of Object.entries(projects)) {
+    check(/^\/[a-z0-9-]+\/[a-z0-9-]+\/$/.test(path))
+    if (shared) check(config.audience && shared.origin.startsWith('https://'))
+    for (const repo of Object.values(config.repos)) {
+      check(repo.needs.every(dep => Object.hasOwn(config.repos,dep)))
+      check(!repo.github || /^[\w.-]+\/[\w.-]+$/.test(repo.github))
+    }
+    const state = shared ? {name:config.name,repos:config.repos,members:[],people:[],agents:[],items:[],activity:[],docs:[],drafts:[]} : config
+    db.prepare('INSERT OR IGNORE INTO projects VALUES (?,?)').run(path,JSON.stringify(state))
+  }
   const load = db.prepare('SELECT state FROM projects WHERE path=?')
   const save = db.prepare('UPDATE projects SET state=? WHERE path=?')
   const streams = new Set()
@@ -60,6 +75,7 @@ export function serve() {
       const p = JSON.parse(row.state)
       expire(p)
       result = perform(p)
+      expire(p)
       const next = JSON.stringify(p)
       changed = next !== row.state
       if (changed) save.run(next,path)
@@ -79,26 +95,56 @@ export function serve() {
     res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
     try {
       const port = server.address().port
-      check(['127.0.0.1','localhost'].some(h => req.headers.host === h + ':' + port))
-      check(!req.headers.origin || req.headers.origin === 'http://' + req.headers.host)
-      if (req.url === '/') return res.writeHead(302,{Location:'/orchard/skyline/'}).end()
+      if (!shared) check(['127.0.0.1','localhost'].some(h => req.headers.host === h + ':' + port))
+      const origin = shared?.origin || 'http://' + req.headers.host
+      check(!req.headers.origin || req.headers.origin === origin)
+      if (req.url === '/' && !shared) return res.writeHead(302,{Location:'/orchard/skyline/'}).end()
       const [,path,route] = req.url.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)([a-z.]*)$/) || []
-      check(path)
+      check(path && Object.hasOwn(projects,path))
+      let subject, expires
+      if (shared) {
+        const {payload} = await jwtVerify(req.headers['cf-access-jwt-assertion'],keys,{
+          audience:projects[path].audience,issuer:shared.issuer,algorithms:['RS256'],requiredClaims:['exp']
+        })
+        expires = payload.exp * 1000
+        if (route !== 'mcp') {
+          check(payload.sub && payload.email)
+          subject = payload.sub
+        }
+      }
       if (Object.hasOwn(assets,route)) {
         const [file,mime] = assets[route]
         return res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'}).end(readFileSync(file))
       }
       const isMcp = route === 'mcp'
-      const me = isMcp ? demoAgents.find(a => req.headers.authorization === 'Bearer '+a.thread)
-        : {person:'Mira',agent:'Web',thread:'web:Mira'}
-      if (!me) return res.writeHead(401).end()
-      const dispatch = (name,args) => transact(path,p => run(p,me,name,args))
+      if (req.method === 'POST' && route === 'login') {
+        const {name} = await read(req)
+        const person = transact(path,p => join(p,name,subject))
+        res.setHeader('Set-Cookie','member='+encodeURIComponent(person)+'; HttpOnly; SameSite=Strict; Path='+path+(shared?'; Secure':''))
+        return res.end('{}')
+      }
+      const person = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
+      function identity(p) {
+        if (isMcp) return identify(p,req.headers.authorization,!shared)
+        if (p.people.includes(person) && (!shared || p.members.some(m => m.person === person && m.subject === subject)))
+          return web(person)
+      }
+      if (!transact(path,identity)) return res.writeHead(401).end()
+      const dispatch = (name,args) => transact(path,p => {
+        const me = identity(p)
+        check(me && (!expires || expires > Date.now()))
+        if (isMcp) return run(p,me,name,args)
+        const result = human(p,me,name,args)
+        if (name === 'board') result.local = !shared
+        return result
+      })
       if (req.method === 'GET' && route === 'events') {
         const snapshot = () => JSON.stringify(dispatch('board',{}))
         let last = snapshot()
         res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
         res.write('data: '+last+'\n\n')
-        const stream = {path, send() {
+        const stream = {path, res, expires, send() {
+          if (expires && Date.now() >= expires) return res.end()
           const next = snapshot()
           if (next !== last) res.write('data: '+next+'\n\n')
           last = next
@@ -119,13 +165,19 @@ export function serve() {
     }
   })
   const sweep = setInterval(() => {
-    for (const {path} of db.prepare('SELECT path FROM projects').all()) transact(path, () => {})
+    for (const path of Object.keys(projects)) transact(path, () => {})
+    for (const {res,expires} of streams) {
+      if (expires && Date.now() >= expires) res.end()
+      else res.write(': keepalive\n\n')
+    }
   },15000)
   server.on('close', () => {clearInterval(sweep); db.close()})
   return server
 }
 
 if (import.meta.main) {
-  check(process.argv.includes('--demo'), 'Use npm run demo')
-  serve().listen(4827,'127.0.0.1', () => console.log('Demo at http://127.0.0.1:4827'))
+  process.umask(0o077)
+  const shared = process.env.BOARD_CONFIG && JSON.parse(readFileSync(process.env.BOARD_CONFIG))
+  const file = shared ? 'shared.sqlite' : process.argv.includes('--demo') ? ':memory:' : 'local.sqlite'
+  serve({file,shared}).listen(4827,'127.0.0.1', () => console.log(shared ? 'Listening on loopback' : 'Local Work Board at http://127.0.0.1:4827'))
 }
