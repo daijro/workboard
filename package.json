@@ -11,8 +11,11 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@fontsource/sora": "^6.0.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "highlight.js": "^11.13.0",
     "jose": "^6.3.1",
+    "markdown-it": "^15.2.1",
     "mermaid": "^11.17.2",
     "zod": "^4.6.7"
   }

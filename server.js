@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
 import { tools, check, Refused, expire, run } from './board.js'
+import { handbook, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 
 async function mcp(req, res, dispatch, payload) {
@@ -38,9 +39,13 @@ async function read(req) {
 }
 
 const assets = {
+  'docs.css':['docs/docs.css','text/css'],
+  'docs-icons.svg':['docs/docs-icons.svg','image/svg+xml'],
+  ...Object.fromEntries(['docs.js','theme.js','docs-open.js','diagrams.js'].map(file => [file,['docs/'+file,'text/javascript']])),
   '': ['index.html','text/html'],
   'app.js': ['app.js','text/javascript'],
   'style.css': ['style.css','text/css'],
+  'sora.woff2': ['node_modules/@fontsource/sora/files/sora-latin-600-normal.woff2','font/woff2'],
   'mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js','text/javascript']
 }
 
@@ -99,7 +104,7 @@ export function serve({file=':memory:',shared}={}) {
       const origin = shared?.origin || 'http://' + req.headers.host
       check(!req.headers.origin || req.headers.origin === origin)
       if (req.url === '/' && !shared) return res.writeHead(302,{Location:'/orchard/skyline/'}).end()
-      const [,path,route] = req.url.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)([a-z.]*)$/) || []
+      const [,path,route] = req.url.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)((?:docs\/)?[a-z0-9.-]*)$/) || []
       check(path && Object.hasOwn(projects,path))
       let subject, expires
       if (shared) {
@@ -138,6 +143,13 @@ export function serve({file=':memory:',shared}={}) {
         if (name === 'board') result.local = !shared
         return result
       })
+      if (req.method === 'GET' && route.startsWith('docs/')) {
+        const site = handbook({name:projects[path].name,...dispatch('docs',{})})
+        if (route === 'docs/search.json') return res.writeHead(200,{'Content-Type':'application/json'}).end(searchIndex(site))
+        const page = site.pages.find(p => p.route === './'+route.slice(5))
+        check(page)
+        return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page))
+      }
       if (req.method === 'GET' && route === 'events') {
         const snapshot = () => JSON.stringify(dispatch('board',{}))
         let last = snapshot()

@@ -1,3 +1,4 @@
+import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { access, check, record, run, view } from './board.js'
@@ -56,7 +57,11 @@ export function human(p,me,name,args) {
   if (name === 'publish' || name === 'discard') {
     const draft = p.drafts.find(d => d.ref === args.ref && d.author.person === me.person)
     check(draft)
-    if (name === 'publish') p.docs.push(draft)
+    if (name === 'publish') {
+      try { handbook({...p,docs:[...p.docs,draft]}) }
+      catch { check(false,'Remove private material or invalid Markdown links before publishing') }
+      p.docs.push(draft)
+    }
     p.drafts.splice(p.drafts.indexOf(draft),1)
     record(p,me,name+' docs',null,{ref:draft.ref})
     return {}
