@@ -237,4 +237,5 @@ html[data-theme='dark'] #theme svg:nth-of-type(2), html[data-theme='light'] #the
 .docs .nav>a{font-size:14px;text-decoration:none}
 .prose input[type=search]{margin-top:20px;background:var(--s1);color:var(--text);border:1px solid var(--line2);height:40px;padding:8px 12px;font:inherit}
 
-.prose > .private { margin: 0 0 24px; padding: 4px 12px; border-left: 2px solid var(--gold); color: var(--gold); font-size: 14px; }
+.prose > .who { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.who button { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

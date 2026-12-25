@@ -12,3 +12,5 @@ Write one Markdown page and put everything in it. Use whatever order and heading
 Before sending anything, remove passwords, keys, tokens, private addresses, personal paths, signed URLs, private identifiers and anything marked confidential, including facts inferred from restricted work. Omit doubtful material. Check every line. Never put original sensitive material in a tool call, file, log or message.
 
 Show the cleaned draft to the person. After approval call draft_docs with a title, the whole text, and in items the ID of every task and step it is about. Each of those items then links to the page. The person inspects the exact draft under Docs → Drafts and decides whether to publish. Never act as reviewer or publish automatically. Submit corrections as a new draft and have the person discard the old one.
+
+Also call record_decision for every decision of the person in your material that the Decisions page under History does not have yet, with its original date in the text.

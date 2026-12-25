@@ -39,8 +39,15 @@ export const tools = {
   note: ['Post a comment. Tag related tasks or checklist items with #123. Never copy private context across visibility boundaries.', { id, text: body }],
   handoff: ['Release into review with everything the next thread needs.', { id, ...handoff }],
   finish: ['Complete a claim after checking doneWhen.', { id, tested: body }],
+  record_decision: ['Record every decision your person makes, as soon as they make it, in chat or anywhere else. It appears under History in the docs. Never record your own choices.', {
+    title:line.describe('The decision in one line'), text:body.describe('What was decided, in their words where possible, why, and what it replaces'),
+    id:id.optional().describe('The item it belongs to. Whoever can read that item can read the decision. Without one, only your person and their agents can.')}],
   release: ['Open this to everyone. Only for work that someone outside your team can pick up without asking you.', {id,text:body.describe('Where it stands, where the work is, how to check it and the first step')}]
 }
+
+// Values, not words: a page may say "the API key goes to the server", but never contain one.
+const sensitive = new RegExp(['confidential',String.raw`bearer\s+\S{8,}`,String.raw`\b(?:password|secret|api[_ -]?key|token)\b["'\x60]?\s*[:=]\s*\S{6,}`,
+  String.raw`[\w.+-]+@[\w-]+\.\w{2,}`,String.raw`\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b`,'[a-z0-9_-]{40,}'].join('|'),'i')
 
 export class Refused extends Error {}
 export function check(ok, message = 'Unavailable') {
@@ -194,7 +201,7 @@ export function view(p,me) {
       warnings:overlaps(p,i,visible), mine:same(i.owner,me) }
   })
   const restricted = p.items.filter(i => !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => i.title)
-  const activity = p.activity.filter(a => (!a.id || ids.has(a.id)) &&
+  const activity = p.activity.filter(a => (!a.id || ids.has(a.id)) && (a.action !== 'decision' || a.id || a.actor.person === me.person) &&
     (!['drafted docs','discard docs'].includes(a.action) || same(a.actor,me) || me.thread === 'web:'+a.actor.person))
   for (const entry of activity) {
     if (entry.action !== 'note') continue
@@ -323,7 +330,7 @@ export function run(p, me, name, input) {
   if (name === 'docs') return {repos:p.repos,docs:readable()}
   if (name === 'draft_docs') {
     const text = data.title+'\n'+data.text
-    const found = text.match(forbidden) || text.match(/confidential|password|secret|private key|bearer\s|api[_ -]?key|token\s*[:=]|https?:|@|localhost|\b(?:\d{1,3}\.){3}\d{1,3}\b|[a-z0-9_-]{40,}/i)
+    const found = text.match(forbidden) || text.match(sensitive)
     check(!found, 'Remove sensitive details, addresses and credentials first. Starts at “'+found?.[0].slice(0,12)+'”')
     check(data.items.every(id => canRead(p,get(p,id),me)), 'Unknown item')
     const ref = crypto.randomUUID()
@@ -338,6 +345,11 @@ export function run(p, me, name, input) {
     return {workload, ready:suggestions.map(id => items.find(i => i.id === id))}
   }
   let item = get(p,data.id)
+  if (name === 'record_decision') {
+    check(!data.id || canRead(p,item,me))
+    record(p,me,'decision',item,{title:data.title,text:data.text})
+    return {recorded:data.title}
+  }
   if (name === 'create_task') {
     if (data.parent) {
       const parent = get(p,data.parent)

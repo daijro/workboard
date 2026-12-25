@@ -18,4 +18,6 @@ Call handoff with the leaf id and all six fields.
 - branchOrPR — shared branch, commit or PR and any unshared changes
 - next — first concrete action, expected result and starting point
 
+Before you leave, check that every decision your person made along the way is on record (record_decision), not only in this handoff.
+
 Confirm Review on board and stop. A note cannot transfer files or ownership. The successor must claim. For an entire area, repeat for each reservation and use work-brain-dump for lasting background.

@@ -21,9 +21,9 @@ function readPage({ file, raw }) {
     const split = line.indexOf(':');
     return [line.slice(0, split).trim(), line.slice(split + 1).trim()];
   }));
-  if (Object.keys(meta).some(k => !['label','order','group','icon','description','repo','search','confidential'].includes(k)))
+  if (Object.keys(meta).some(k => !['label','order','group','icon','description','repo','search'].includes(k)))
     throw new Error(file + ': unsupported metadata or restricted document');
-  if ([meta.search,meta.confidential].some(flag => flag && !['true','false'].includes(flag))) throw new Error(file + ': use true or false')
+  if (meta.search && !['true','false'].includes(meta.search)) throw new Error(file + ': search is true or false')
   const body = raw.slice(front[0].length);
   const title = /^# (.+)$/m.exec(body)?.[1];
   if (!title || !meta.label || !Number.isFinite(Number(meta.order))) throw new Error(file + ': expected label, order and H1');
@@ -166,7 +166,7 @@ ${searchBox('in-bar')}
   <script src="${root}docs-open.js"></script>
   <main id="content">
     <article class="prose">
-${page.confidential === 'true' ? '<p class="private">Confidential. Only you and your agents can read this page.</p>' : ''}${body}
+${page.open === undefined ? '' : `<p class="who">${page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'} <button type="button" data-route="${esc(page.route)}" data-open="${page.open}">${page.open ? 'Make confidential' : 'Open to everyone'}</button></p>`}${body}
     </article>
     <footer>${esc(site.footer)}</footer>
     <nav class="pager" aria-label="Pages">${step(site.pages[at - 1], 'prev', 'Previous')}${step(site.pages[at + 1], 'next', 'Next')}</nav>
@@ -180,7 +180,7 @@ ${page.confidential === 'true' ? '<p class="private">Confidential. Only you and 
 
 const plain = html => html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ')
   .replace(/&(amp|lt|gt|quot|#39);/g, (match, entity) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[entity])).replace(/\s+/g, ' ').trim();
-export const searchIndex = site => JSON.stringify(site.pages.filter(page=>page.search!=='false' && page.confidential!=='true').map(page => {
+export const searchIndex = site => JSON.stringify(site.pages.filter(page=>page.search!=='false').map(page => {
   const html = page.html.replace(/<figure[\s\S]*?<\/figure>/g, ' ').replace(/<a class="anchor"[^>]*>#<\/a>/g, '');
   const parts = html.split(/(?=<h[23] id=")/).map(plain);
   let offset = parts[0].length + 1;
@@ -206,9 +206,10 @@ export function handbook({name,docs,repos,decisions=[]},root='',brand='Work Boar
   for (const d of docs) add(d.title,'History',d.text+'\n\n---\n\n'+d.author.person+' · '+new Date(d.at).toISOString().slice(0,10))
   // Answers are typed on the board, so they appear as literal text and never as Markdown.
   const literal = text => text.replace(/\s+/g,' ').replace(/[!-/:-@[-`{-~]/g,'\\$&')
-  const shared = decisions.filter(d => !forbidden.test(d.title+' '+d.text))
-  if (shared.length) files.push({file:'decisions.md',raw:`---\nlabel: Decisions\ngroup: History\nicon: file\norder: ${files.length}\n---\n# Decisions\n\n`+
-    shared.toReversed().map(d=>`## ${literal(d.title)}\n\n${literal(d.text)}\n\n${literal(d.person)} · ${new Date(d.at).toISOString().slice(0,10)}`).join('\n\n')})
+  // Every decision keeps its entry, even when its text may not be shown on a page.
+  const safe = (text,instead) => forbidden.test(text) ? instead : literal(text)
+  if (decisions.length) files.push({file:'decisions.md',raw:`---\nlabel: Decisions\ngroup: History\nicon: file\norder: ${files.length}\n---\n# Decisions\n\n`+
+    decisions.toReversed().map(d=>`## ${safe(d.title,'Decision')}\n\n${safe(d.text,'This one names something private. Read it in the board activity.')}\n\n${literal(d.person)}${d.agent === 'Web' ? '' : ', written down by an agent'} · ${new Date(d.at).toISOString().slice(0,10)}`).join('\n\n')})
   return buildSite(files,{name,footer:[...new Set([brand,name])].join(' · '),base:root+'docs/_board/'})
 }
 

@@ -14,6 +14,16 @@ theme.addEventListener('click', () => {
 });
 showTheme();
 
+const access = document.querySelector('.who button');
+access?.addEventListener('click', async () => {
+  const open = access.dataset.open !== 'true';
+  if (open && !confirm('Everyone on this project will be able to read this page. Continue?')) return;
+  const result = await fetch(new URL('action', import.meta.url), {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name: 'page', args: {route: access.dataset.route, open}})}).catch(() => {});
+  if (result?.ok) location.reload();
+  else access.textContent = 'That did not work. Sign in again and retry.';
+});
+
 function revealReference(target) {
   const reference = target?.closest('details.reference');
   if (reference) reference.open = true;

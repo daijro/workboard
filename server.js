@@ -8,7 +8,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
-import { tools, check, Refused, expire, run, view } from './board.js'
+import { tools, check, record, Refused, expire, run, view } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 
@@ -127,11 +127,9 @@ export function serve({file=':memory:',shared,vite}={}) {
     return result
   }
 
-  // Confidential pages belong to the person who imported them. Nobody else is told they exist.
-  const pagesFor = (path,p,me) => {
-    const hidden = p.privatePages && p.privatePages.person !== me.person ? p.privatePages.routes : []
-    return db.prepare('SELECT route, meta FROM pages WHERE path=?').all(path).filter(row => !hidden.includes(row.route))
-  }
+  // Imported pages belong to the person who imported them. Others only learn of a page once it is opened.
+  const pagesFor = (path,p,me) => db.prepare('SELECT route, meta FROM pages WHERE path=?').all(path)
+    .filter(row => p.pages?.person === me.person || p.pages?.open.includes(row.route))
 
   const rates = new Map()
   const server = vite?.httpServer || createServer()
@@ -234,17 +232,26 @@ export function serve({file=':memory:',shared,vite}={}) {
           if (name === 'docs') result.pages = pagesFor(path,p,me).map(({route,meta}) => ({route,title:JSON.parse(meta).title}))
           return result
         }
+        if (name === 'page') {
+          check(p.pages?.person === me.person && pagesFor(path,p,me).some(row => row.route === args.route))
+          p.pages.open = p.pages.open.filter(open => open !== args.route).concat(args.open === true ? args.route : [])
+          record(p,me,'changed who can read a docs page')
+          return {}
+        }
         const result = human(p,me,name,args)
         if (name === 'board') webView(result)
         return result
       })
       if (req.method === 'GET' && route.startsWith('docs/')) {
         const {items,activity} = dispatch('board',{})
-        const decisions = activity.filter(a => a.action === 'decision answered')
-          .map(({id,text,at,actor}) => ({title:items.find(i => i.id === id).title,text,at,person:actor.person}))
+        const decisions = activity.filter(a => ['decision','decision answered'].includes(a.action))
+          .map(({id,title,text,at,actor}) => ({title:title || items.find(i => i.id === id).title,text,at,...actor}))
         const site = handbook({name:projects[path].name,...dispatch('docs',{}),decisions},path,brand)
-        const imported = navigation(transact(path,p => pagesFor(path,p,identity(p)))
-          .map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
+        const {rows,open} = transact(path,p => {
+          const me = identity(p)
+          return {rows:pagesFor(path,p,me),open:p.pages?.person === me.person && p.pages.open}
+        })
+        const imported = navigation(rows.map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
         // The generated overview only stands in until the project has its own pages.
         if (imported.pages.length) {
           site.pages.shift()
@@ -252,12 +259,14 @@ export function serve({file=':memory:',shared,vite}={}) {
         }
         if (route === 'docs/search.json') {
           const extra = db.prepare('SELECT data FROM indexes WHERE path=?').get(path)
-          const data = [searchIndex(site),extra?.data].map(d => d?.slice(1,-1)).filter(Boolean).join(',')
+          const found = open || !extra ? extra?.data : JSON.stringify(JSON.parse(extra.data).filter(entry => rows.some(row => row.route === entry.url)))
+          const data = [searchIndex(site),found].map(d => d?.slice(1,-1)).filter(Boolean).join(',')
           return res.writeHead(200,{'Content-Type':'application/json'}).end('['+data+']')
         }
         const current = imported.pages.find(p => p.route === path+route)
+        if (current && open) current.open = open.includes(current.route)
         if (current) current.html = db.prepare('SELECT html FROM pages WHERE path=? AND route=?').get(path,current.route).html
-        const page = current || (route === 'docs/' ? site.pages[0] : site.pages.find(p => p.route === path+route))
+        const page = current || (route === 'docs/' ? imported.pages[0] || site.pages[0] : site.pages.find(p => p.route === path+route))
         check(page)
         site.pages.unshift(...imported.pages)
         for (const own of site.groups) {

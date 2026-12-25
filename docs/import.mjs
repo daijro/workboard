@@ -40,7 +40,8 @@ export function importDocs(db,path,dir,actor,site=compileDocs(path,dir)) {
       insert.run(path,meta.route,JSON.stringify(meta),html,body)
     }
     db.prepare('INSERT OR REPLACE INTO indexes VALUES (?,?)').run(path,index)
-    p.privatePages = {person:actor.person,routes:site.pages.filter(page => page.confidential === 'true').map(page => page.route)}
+    // Pages start closed to everyone but this person. What they opened before stays open.
+    p.pages = {person:actor.person,open:p.pages?.person === actor.person ? p.pages.open : []}
     record(p,actor,'imported '+site.pages.length+' docs pages')
     db.prepare('UPDATE projects SET state=? WHERE path=?').run(JSON.stringify(p),path)
     if (own) db.exec('COMMIT')
@@ -53,6 +54,11 @@ export function importDocs(db,path,dir,actor,site=compileDocs(path,dir)) {
 
 if (import.meta.main) {
   const [path,dir,person,agent,thread] = process.argv.slice(2)
+  if (path === 'check') {
+    try { for (const page of compileDocs('/check/docs/',dir).pages) console.log(page.file,'·',page.label) }
+    catch (e) { console.error(e.message); process.exitCode=1 }
+    process.exit()
+  }
   const db = new DatabaseSync(databaseFile())
   try { console.log('Imported', importDocs(db,path,dir,{person,agent,thread}), 'pages') }
   catch (e) { console.error('Import refused. Check project, labels, paths, links, private material and front matter.'); process.exitCode=1 }

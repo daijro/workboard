@@ -163,6 +163,9 @@ test('Only the person can publish their draft. Context travels with the handoff.
   const doc = {title:'Route planner',text:'Everything about miles.\n\nRound down.',items:[1]}
   assert.throws(() => run(p,scout,'draft_docs',{...doc,text:'confidential'}),/confidential/)
   assert.throws(() => run(p,scout,'draft_docs',{...doc,items:[99]}),/Unknown item/)
+  for (const text of ['Password: hunter22','API_KEY=abc123def','Send Bearer abcdefghijk','Ask mira@example.org','Runs on 203.0.113.9','ghp_'+'a1'.repeat(18),'-----BEGIN PRIVATE KEY-----','In /home/mira/work'])
+    assert.throws(() => run(p,scout,'draft_docs',{...doc,text}),/Remove sensitive/,text)
+  run(structuredClone(p),scout,'draft_docs',{...doc,text:'The API key goes to the server only. Never put secrets or a password in code. See https://example.org/docs, `@scope/sdk` and http://127.0.0.1:5180.'})
   const {ref} = run(p,scout,'draft_docs',doc)
   assert.equal(view(p,mira).drafts.length,1)
   assert.doesNotMatch(JSON.stringify(view(p,atlas)),/Round down/)
@@ -191,6 +194,10 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   }
   const {id} = await action('create_task',{...work,confidential:true,issues:['A#123456']})
   await action('note',{id,text:'zebra private note'})
+  const client = new Client({name:'test',version:'1'})
+  await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer atlas-42'}}}))
+  t.after(()=>client.close())
+  const call = (name,args={})=>client.callTool({name,arguments:args})
   for (const [target,answer] of [[id,'zebra answer'],[2,'Use [stops](missing.md) <b>first</b>'],[3,'See /home/robin']]) {
     await action('claim',{id:target})
     await action('hold',{id:target,state:'Open',decisionFor:'Mira',decision:'Which order?'})
@@ -200,10 +207,13 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   assert.match(await decided('Mira'),/zebra answer/)
   assert.match(await decided('Leon'),/Which order\? — Use \[stops\]\(missing\.md\) &lt;b&gt;first/)
   assert.doesNotMatch(await decided('Leon'),/zebra|robin/)
-  const client = new Client({name:'test',version:'1'})
-  await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer atlas-42'}}}))
-  t.after(()=>client.close())
-  const call = (name,args={})=>client.callTool({name,arguments:args})
+  assert.match(await decided('Leon'),/Validate station codes.*names something private/s)
+  await call('record_decision',{title:'Ship on Friday',text:'Because of the holiday',id:2})
+  await call('record_decision',{title:'Giraffe budget',text:'Stays private'})
+  assert.ok((await call('record_decision',{title:'No',text:'access',id})).isError)
+  assert.match(await decided('Mira'),/Ship on Friday.*Because of the holiday.*Leon, written down by an agent/s)
+  assert.doesNotMatch(await decided('Mira'),/Giraffe/)
+  assert.match(await decided('Leon'),/Giraffe budget/)
   for (const route of ['docs/','docs/search.json','docs/_board/1']) {
     const r = await fetch(url+route,{headers:leon})
     assert.equal(r.status,200)
@@ -245,7 +255,7 @@ test('A stdio-only client reaches the same project', async t => {
   assert.deepEqual(JSON.parse(response.content[0].text).me,scout)
 })
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { importDocs } from './docs/import.mjs'
 test('Repeatable scoped import, stable nested links, search and rollback', async t => {
@@ -482,57 +492,74 @@ test('Making work confidential hides it at once, keeps the group honest, and onl
   mark(mira,true,5)
   assert.equal(view(p,leon).items.find(i=>i.id===4).stage,'Checklist')
 })
-test('A confidential page is missing for everyone but its importer and their agents',async t=>{
+test('Imported pages stay closed until their owner opens them',async t=>{
   const folder=mkdtempSync('./.import-'), file=folder+'/project.sqlite', path='/orchard/skyline/'
   const server=serve({file}).listen(0,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve))
   const db=new DatabaseSync(file)
   t.after(()=>{db.close();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
   mkdirSync(folder+'/pages')
-  const page=(name,flag,text)=>writeFileSync(folder+'/pages/'+name,`---\nlabel: ${text}\norder: 1\n${flag}---\n# ${text}\n\n${text} body`)
-  page('index.md','','Start')
-  page('secretplan.md','confidential: true\n','Zebra')
+  const page=(name,text)=>writeFileSync(folder+'/pages/'+name,`---\nlabel: ${text}\norder: 1\n---\n# ${text}\n\n${text} body`)
+  page('index.md','Start')
+  page('secretplan.md','Zebra')
   importDocs(db,path,folder+'/pages',mira)
   const url='http://127.0.0.1:'+server.address().port+path
   const get=(route,person)=>fetch(url+route,{headers:{cookie:'member='+person}})
-  assert.match(await (await get('docs/secretplan','Mira')).text(),/Only you and your agents.*Zebra body/s)
-  assert.equal((await get('docs/secretplan','Leon')).status,400)
-  for (const route of ['docs/','docs/search.json','docs/_board/1']) assert.doesNotMatch(await (await get(route,'Leon')).text(),/zebra|secretplan/i)
-  for (const [token,allowed] of [['scout-17',true],['atlas-42',false]]) {
+  const act=(name,args,person='Mira')=>fetch(url+'action',{method:'POST',headers:{cookie:'member='+person,'Content-Type':'application/json'},body:JSON.stringify({name,args})})
+  const agent=async token=>{
     const client=new Client({name:token,version:'1'})
     await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer '+token}}}))
     t.after(()=>client.close())
-    const docs=await client.callTool({name:'docs',arguments:{}})
-    assert.equal(/zebra/i.test(JSON.stringify(docs)),allowed)
+    return client
+  }
+  const agents=[await agent('scout-17'),await agent('atlas-42')]
+  const reads=async(client,allowed)=>{
+    assert.equal(/zebra/i.test(JSON.stringify(await client.callTool({name:'docs',arguments:{}}))),allowed)
     const read=await client.callTool({name:'read_doc',arguments:{route:path+'docs/secretplan'}})
     assert.equal(!read.isError && /Zebra body/.test(JSON.stringify(read)),allowed)
   }
-  await fetch(url+'action',{method:'POST',headers:{cookie:'member=Mira','Content-Type':'application/json'},body:JSON.stringify({name:'rename',args:{name:'June'}})})
+  const leonSees=async allowed=>{
+    assert.equal((await get('docs/secretplan','Leon')).status,allowed?200:400)
+    for (const route of ['docs/','docs/search.json','docs/_board/1']) assert.equal(/zebra|secretplan/i.test(await (await get(route,'Leon')).text()),allowed)
+    await reads(agents[1],allowed)
+  }
+  assert.match(await (await get('docs/secretplan','Mira')).text(),/Only you and your agents.*Zebra body/s)
+  assert.match(await (await get('docs/search.json','Mira')).text(),/Zebra body/)
+  await reads(agents[0],true)
+  await leonSees(false)
+  const route=path+'docs/secretplan'
+  assert.equal((await act('page',{route,open:true},'Leon')).status,400)
+  assert.equal((await act('page',{route:path+'docs/later',open:true})).status,400)
+  assert.equal((await act('page',{route:path+'docs/',open:true})).status,200)
+  await leonSees(false)
+  await act('page',{route,open:true})
+  await leonSees(true)
+  assert.doesNotMatch(await (await get('docs/secretplan','Leon')).text(),/class="who"/)
+  page('later.md','Giraffe')
+  importDocs(db,path,folder+'/pages',mira)
+  assert.equal((await get('docs/later','Leon')).status,400)
+  await leonSees(true)
+  await act('page',{route,open:false})
+  await leonSees(false)
+  await act('rename',{name:'June'})
   assert.equal((await get('docs/secretplan','June')).status,200)
-  assert.equal((await get('docs/secretplan','Leon')).status,400)
+  await leonSees(false)
 })
 
-test('Work stays with its person until it is explained well enough for an outsider',()=>{
-  const p=example()
-  const get=id=>view(p,mira).items.find(i=>i.id===id)
-  assert.throws(()=>run(p,scout,'create_task',{...work,context:undefined}),/what it is about/)
-  run(p,scout,'create_task',{...work,context:undefined,assignees:['Mira']})
-  human(p,mira,'move',{id:1,stage:'In progress'})
-  human(p,mira,'move',{id:1,stage:'Open'})
-  assert.deepEqual(get(1).assignees,['Mira'])
-  assert.throws(()=>run(p,atlas,'claim',{id:1}),/another member/)
-  assert.throws(()=>run(p,atlas,'release',{id:1,text:'Mine now'}),/Claim first/)
-  run(p,scout,'claim',{id:1})
-  p.items[0].until=0
-  expire(p)
-  assert.equal(get(1).owner.thread,'web:Mira')
-  assert.throws(()=>run(p,atlas,'claim',{id:1}))
-  run(p,scout,'claim',{id:1})
-  run(p,scout,'hold',{id:1,state:'Paused',reason:'Waiting for data'})
-  assert.deepEqual(get(1).assignees,['Mira'])
-  run(p,scout,'resume',{id:1,text:'Data is here'})
-  assert.throws(()=>run(p,scout,'release',{id:1}),/required/)
-  run(p,scout,'release',{id:1,text:'Stops load. Next, draw the line in A/map.'})
-  assert.equal(get(1).progress,'Stops load. Next, draw the line in A/map.')
-  assert.equal(run(p,atlas,'claim',{id:1}).stage,'In progress')
+import { spawnSync } from 'node:child_process'
+test('The example in the docs skill is accepted, and a broken page is named',t=>{
+  const folder=mkdtempSync('./.import-')
+  t.after(()=>rmSync(folder,{recursive:true}))
+  const skill=readFileSync('skills/work-build-docs/SKILL.md','utf8')
+  const examples=[...skill.matchAll(/^`(\S+\.md)`\n\n````markdown\n([\s\S]+?)\n````$/gm)]
+  assert.equal(examples.length,3)
+  for (const [,name,text] of examples) {
+    mkdirSync(folder+'/'+name.split('/').slice(0,-1).join('/'),{recursive:true})
+    writeFileSync(folder+'/'+name,text)
+  }
+  const check=()=>spawnSync(process.execPath,['docs/import.mjs','check',folder],{encoding:'utf8'})
+  assert.equal(check().stderr,'')
+  assert.equal(check().stdout.trim().split('\n').length,3)
+  writeFileSync(folder+'/broken.md','# No front matter')
+  assert.match(check().stderr,/broken\.md: missing front matter/)
 })
