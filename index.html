@@ -1,4 +1,30 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Swarm Board</title><link rel="stylesheet" href="style.css"><script type="module" src="app.js"></script></head>
-<body><header>Swarm Board · <span id="status">Connecting</span></header><main></main></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Work Board</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<section id="signin" hidden>
+  <form id="login">
+    <h1>Work Board</h1>
+    <p id="hint"></p>
+    <label>Your name<input name="name" required autocomplete="name" maxlength="64" placeholder="Enter your name"></label>
+    <button>Open board →</button>
+  </form>
+</section>
+<div id="workspace" hidden>
+<header>
+  <strong>Work Board</strong><span class="slash">/</span><span id="org"></span><span class="slash">/</span><span id="project"></span>
+  <span class="grow"></span><span id="status" role="status"></span><button id="member" data-do="logout"></button>
+</header>
+<nav aria-label="Project"></nav>
+<main></main>
+</div>
+<dialog aria-labelledby="dialogtitle"></dialog>
+<div role="alert" id="toast" hidden></div>
+</body>
+</html>

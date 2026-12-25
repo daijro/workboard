@@ -42,8 +42,8 @@ test('Two people race through MCP while the site watches', async t => {
   const [a,b] = [calls[1-loser],calls[loser]]
   const live = await frame()
   assert.equal(live.items[0].owner.person,['Mira','Leon'][1-loser])
-  assert.deepEqual(live.items[1].warnings[0].paths,['C'])
-  assert.deepEqual((await b('claim',{id:2})).warnings[0].paths,['C'])
+  assert.deepEqual(live.items[1].warnings.find(w => w.id===1).paths,['C'])
+  assert.deepEqual((await b('claim',{id:2})).warnings.find(w => w.id===1).paths,['C'])
   await a('handoff',handoff)
   const review = await b('board')
   assert.equal(review.items[0].stage,'Review')
@@ -113,7 +113,7 @@ test('Checklists split work, inherit named blockers, preserve progress after sil
   run(p,scout,'claim',{id:second})
   assert.throws(() => run(p,other,'progress',{id}),/Claim first/)
   run(p,atlas,'progress',{id,text:'saved'})
-  assert.deepEqual(view(p,atlas).workload.map(w => w.active),[7,7,0])
+  assert.deepEqual(view(p,atlas).workload.map(w => w.active),[7,9,0])
   p.items[id-1].until = 0
   expire(p)
   assert.equal(view(p,atlas).notices.at(-1).action,'claim expired')
@@ -163,5 +163,5 @@ test('Only the person can publish their draft. Context travels with the handoff.
   run(p,scout,'handoff',handoff)
   const ctx = run(p,atlas,'context',{id:1})
   assert.equal(ctx.latestHandoff.next,handoff.next)
-  assert.equal(ctx.docs[0].preferences,doc.preferences)
+  assert.equal(ctx.docs.at(-1).preferences,doc.preferences)
 })

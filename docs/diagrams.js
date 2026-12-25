@@ -25,7 +25,7 @@ export async function renderDiagrams() {
     return;
   }
   if (request !== generation) return;
-  const style = getComputedStyle(document.body);
+  const style = getComputedStyle(drawings[0]);
   const color = name => style.getPropertyValue('--' + name).trim();
   const text = color('text'), line = color('muted'), accent = color('ice'), panel = color('s2');
   mermaid.initialize({

@@ -122,6 +122,10 @@ export function serve({file=':memory:',shared}={}) {
         return res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'}).end(readFileSync(file))
       }
       const isMcp = route === 'mcp'
+      if (req.method === 'POST' && route === 'logout') {
+        res.setHeader('Set-Cookie','member=; Max-Age=0; HttpOnly; SameSite=Strict; Path='+path+(shared?'; Secure':''))
+        return res.end()
+      }
       if (req.method === 'POST' && route === 'login') {
         const {name} = await read(req)
         const person = transact(path,p => join(p,name,subject))
