@@ -118,7 +118,10 @@ details[open]>summary{margin-bottom:16px}
 .step button,.step button:hover{background:none;border:0;padding:0;height:auto;line-height:24px;font-weight:600;text-align:left;white-space:normal}
 .step:hover button{text-decoration:underline;text-underline-offset:3px}
 .note{font-size:13px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.note p,.prose p{display:inline}
+.note p{display:inline}
+.prose>:is(p,ul,ol){margin:0 0 12px;white-space:normal}
+.prose>:last-child{margin-bottom:0}
+.prose ul{padding-left:20px}
 .note :is(b,strong){font-weight:inherit;color:inherit}
 .step small:empty{display:none}
 .step small{max-width:200px;line-height:20px;padding-top:2px;text-align:right;display:grid;gap:4px;align-content:start}

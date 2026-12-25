@@ -329,7 +329,7 @@ function stepRow(c) {
   return `<li class="step" data-do="open" data-id="${c.id}" style="--tone:${colors[state(c)]}">
     <span class="dot" role="img" aria-label="${esc(state(c))}">${icon(marks[state(c)])}</span>
     <div><button data-do="open" data-id="${c.id}">${esc(c.title)}</button>
-      <div class="note">${why?named(why):c.progressHtml || esc(c.context)}</div></div>
+      <div class="note">${why?named(why):c.progressHtml || c.contextHtml || ''}</div></div>
     <small>${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${facts([claim(c),c.confidential && 'Confidential'])}</small></li>`
 }
 function detail(id,refresh=false) {
@@ -352,7 +352,7 @@ function detail(id,refresh=false) {
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && (i.hideTitle?'Confidential, title hidden':'Confidential'),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
     ${item(i.parent)?button('← '+item(i.parent).title,'open',i.parent,'link'):''}
-    ${i.context?`<p>${esc(i.context)}</p>`:''}
+    ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
     ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)} · ${esc(i.decision)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
     ${all(i.warnings.filter(w=>i.stage!=='Done' && !list.some(c=>c.id===w.id)),w=>`<p class="notice warn">Touches ${esc(w.paths.join(', '))}, like ${button(w.title,'open',w.id,'ref')}</p>`)}

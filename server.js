@@ -97,7 +97,10 @@ export function serve({file=':memory:',shared,vite}={}) {
   const login=locked && lockedLogin(db)
   const keys = shared && !locked && createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer))
   function webView(result) {
-    for (const i of result.items) if (i.progress) i.progressHtml=markdown.render(i.progress)
+    for (const i of result.items) {
+      if (i.progress) i.progressHtml=markdown.render(i.progress)
+      if (i.context) i.contextHtml=markdown.render(i.context)
+    }
     return Object.assign(result,{local:!shared,brand})
   }
   const load = db.prepare('SELECT state FROM projects WHERE path=?')
