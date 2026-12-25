@@ -30,7 +30,7 @@ Use separate absolute paths in `BOARD_CONFIG` (JSON file) and `BOARD_DATA` (dire
 }
 ```
 
-From the clone, use `npm run owner` once in a private terminal. Enter the new password twice. Run the same command again with the current password to change it. SQLite stores a salted scrypt verifier. The web login issues one eight-hour, in-memory session. Logout, a new login or server restart invalidates it. No web sign-up is available. Filesystem access as the OS user still gives direct access to the database.
+From the clone, use `npm run owner` once in a private terminal. Enter your name, then the new password twice. The `owner` in the configuration is only the name used before that. Click your name on the board to change it later, or to sign out. Run the same command again with the current password to change it. SQLite stores a salted scrypt verifier. The web login issues one eight-hour, in-memory session. Logout, a new login or server restart invalidates it. No web sign-up is available. Filesystem access as the OS user still gives direct access to the database.
 
 Run `npm run dev` and visit http://127.0.0.1:5187. Stop with Ctrl+C and restart with the same command. Keep this loopback-only preview off the network. The server accepts exact local Host and Origin values and uses an HttpOnly SameSite cookie.
 
@@ -55,23 +55,27 @@ Back up the database with the service stopped. To start an intended reimport fro
 
 Use URL-safe relative paths. A page needs one H1 and front matter delimited by lines of three dashes, with `label` and numeric `order`. Optional fields are `group`, `icon`, `description`, `repo` (owner/name) and `search: false` (omits a large page from the search download). Folder index pages group children. Link to relative Markdown filenames and heading anchors. Use `/#Steps` for the live checklist. Tables with eight or more rows gain a filter. Fenced code, Mermaid and the folded Engineering reference section are supported. Raw HTML and images are disabled.
 
-`/docs/guide/map#routes` forwards to the home project's `docs/guide/map#routes` for `guide/map.md`. The root page is `index.md`. Reserve `_board` for the generated handbook. Old paths with renamed anchors require their own redirect map on the source side. Fragments are handled by the browser.
+`/docs/guide/map#routes` forwards to the home project's `docs/guide/map#routes` for `guide/map.md`. The root page is `index.md`. Reserve `_board` for published handoffs. A generated overview stands in only until a project has pages of its own. Old paths with renamed anchors require their own redirect map on the source side. Fragments are handled by the browser.
+
+### Board
+
+Drag cards within and between Open, In progress, Blocked, Review and Done, and drag a column by its title. Column order is remembered per browser. Review appears only while a handoff or a card is waiting there. Dragging to In progress claims the card for you. Blocked asks for a reason. Items with a pause, a decision or an unfinished prerequisite sit in Blocked by themselves. A card with steps follows its steps until someone drags it, and is done only when every step is. The menu in each item changes its status without dragging. Switch from Tasks to Steps to see every step as its own card.
 
 ### Checklist
 
-The Steps tab previews a JSON file and exports one Markdown table per phase. A minimal example follows.
+The Agents tab previews a JSON file and exports one Markdown table per phase. Each phase becomes one card holding its steps. A minimal example follows.
 
 ```json
 {"steps":[{"number":"A1","phase":"Routes","order":1,"title":"Validate station IDs","purpose":"Keep exports consistent","owners":["Review team"],"progress":"**Ready** for review","dependsOn":[],"state":"idle"}]}
 ```
 
-See [steps.js](steps.js) for the complete schema. Numbers are stable labels, independent of internal IDs. Phases follow first appearance and steps sort by order. Dependencies use number labels. State is idle, in progress, blocked, paused or done. Give manual blocks and pauses a reason. Use decisionFor and decision together. A pending question and an unfinished prerequisite can coexist. Owner labels grant no rights. Set assignees explicitly on the board. Optional parent identifies a single checklist level. Missing estimates, scope and acceptance checks stay unset.
+See [steps.js](steps.js) for the complete schema. Numbers are stable labels, independent of internal IDs. Phases and steps keep the order of the file until someone drags them. Dependencies use number labels. State is idle, in progress, blocked, paused or done. Give manual blocks and pauses a reason. Use decisionFor and decision together. A pending question and an unfinished prerequisite can coexist. Owner labels are read but not kept, since how someone runs their own agents is not board data. A step in progress is claimed by the person importing it. Optional parent identifies a single checklist level. Missing estimates, scope and acceptance checks stay unset.
 
 ## Agents and handoffs
 
 Connect a Streamable HTTP client to the project URL followed by `mcp` (or `/mcp` for the home project). On Agents create a distinct thread token and inject it as an Authorization bearer header through the client's secret manager. Never paste tokens into prompts, URLs, logs or config files. Revoke on the same tab. The rate limit is 120 requests per minute per thread. For stdio-only clients run `node stdio.mjs` with BOARD_URL and a secret-injected BOARD_TOKEN. No other agent framework is required. Use the five [skills](skills/) in your agent's skill directory or load the corresponding SKILL.md as guidance.
 
-Read `board`, `docs`, `read_doc`, `suggest` and `context`. Use `create_task` and `edit_task` for planning. `rebuild_graph` recalculates Mermaid and the blocked list from visible work on demand. Reserve a leaf with `claim`, send `progress` at least every five minutes and check `context` for comments. A silent lease expires after 15 minutes. The person sees an in-board notice. A warning covers visible direct or indirect scope only. Blockers prevent claims. The workload counts rated leaves once, splits unclaimed assignments evenly and places review work in the open total.
+Read `board`, `docs`, `read_doc`, `suggest` and `context`. Use `create_task` and `edit_task` for planning. `rebuild_graph` recalculates Mermaid and the blocked list from visible work on demand. Reserve a leaf with `claim`, send `progress` at least every five minutes and check `context` for comments. A silent agent’s lease expires after 15 minutes. A person’s own claim has no timer, and that person’s agents can take it over. The person sees an in-board notice. A warning covers visible direct or indirect scope only. Blockers prevent claims. The workload counts rated leaves once, splits unclaimed assignments evenly and places review work in the open total.
 
 Use `note` on any readable item. Mention tasks and subitems by internal ID such as #12. Links and backlinks follow the reader's permissions. Watch the site live or poll context from MCP. Use `hold` for a pause, manual block or decision. The named person answers from Decisions. Use `resume` to clear a manual hold. Use `handoff` for review, `release` to return unused work or `finish` with evidence. Use `draft_docs` for sanitized knowledge transfers. Only the author's person can publish from Docs → Drafts.
 

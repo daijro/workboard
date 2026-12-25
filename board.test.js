@@ -1,4 +1,4 @@
-import { state } from './graph.js'
+import { lane, state } from './graph.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -192,7 +192,7 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer atlas-42'}}}))
   t.after(()=>client.close())
   const call = (name,args={})=>client.callTool({name,arguments:args})
-  for (const route of ['docs/','docs/search.json','docs/_board/3']) {
+  for (const route of ['docs/','docs/search.json','docs/_board/1']) {
     const r = await fetch(url+route,{headers:leon})
     assert.equal(r.status,200)
     assert.doesNotMatch(await r.text(),/zebra|123456/)
@@ -377,6 +377,10 @@ test('Step preview, repeat, dependency cycles, private export and board conflict
   assert.equal(apply().changed.length,1)
   const second=one.id+1
   assert.equal(p.activity.find(a=>a.id===second).text,'**Initial**')
+  const phase=view(p,mira).items.find(i=>i.title==='Phase 0')
+  assert.equal(one.parent,phase.id)
+  assert.equal(view(p,mira).items.filter(i=>i.parent===phase.id).length,5)
+  assert.doesNotMatch(JSON.stringify(view(p,mira).items),/Review team/)
   run(p,atlas,'claim',{id:second})
   run(p,atlas,'progress',{id:second,text:'Live progress'})
   steps[1].progress='Stale'
@@ -384,4 +388,57 @@ test('Step preview, repeat, dependency cycles, private export and board conflict
   assert.deepEqual(apply().conflicts,['39'])
   assert.equal(p.items[one.id-1].progress,'**Initial**')
   assert.equal(p.items[second-1].progress,'Live progress')
+})
+
+test('A person drags cards between lanes. Blocks, other claims and unfinished steps still hold.',()=>{
+  const p=example()
+  const drag=(id,stage,rest={})=>human(p,mira,'move',{id,stage,...rest})
+  const get=id=>view(p,mira).items.find(i=>i.id===id)
+  drag(1,'In progress')
+  assert.equal(get(1).owner.person,'Mira')
+  assert.equal(get(1).until,undefined)
+  expire(p)
+  assert.equal(run(p,scout,'claim',{id:1}).stage,'In progress')
+  assert.throws(()=>human(p,{...mira,person:'Leon',thread:'web:Leon'},'move',{id:1,stage:'Open'}),/Claimed by Mira/)
+  assert.throws(()=>drag(2,'Blocked'),/blocking/)
+  drag(2,'Blocked',{reason:'Needs step 26'})
+  assert.throws(()=>run(p,atlas,'claim',{id:2}),{message:'Blocked: Needs step 26'})
+  drag(2,'Open')
+  assert.equal(lane(get(2)),'Open')
+  assert.equal(lane(get(8)),'Blocked')
+  assert.throws(()=>drag(8,'In progress'),/Waiting on Validate station codes/)
+  drag(3,'Done')
+  assert.equal(get(3).completedBy.person,'Mira')
+  assert.equal(lane(get(8)),'Open')
+  assert.throws(()=>drag(4,'Done'),/Finish its steps/)
+  drag(4,'Review')
+  assert.equal(get(4).stage,'Review')
+  run(p,scout,'claim',{id:6})
+  assert.equal(get(4).stage,'In progress')
+  assert.throws(()=>run(p,scout,'move',{id:2}))
+  human(p,mira,'move',{id:9,before:2})
+  const order=view(p,mira).items.toSorted((a,b)=>a.rank-b.rank).map(i=>i.id)
+  assert.equal(order.indexOf(9),order.indexOf(2)-1)
+})
+test('Steps can wait for steps in another group, but never in a circle',()=>{
+  const p=example()
+  run(p,scout,'edit_task',{id:6,blockers:[1]})
+  assert.throws(()=>run(structuredClone(p),scout,'edit_task',{id:1,blockers:[6]}),/Circular/)
+  assert.throws(()=>run(structuredClone(p),scout,'edit_task',{id:1,blockers:[1]}),/Circular/)
+  run(p,scout,'edit_task',{id:2,blockers:[6]})
+  assert.deepEqual(view(p,scout).items[1].blockedBy,['Keep accented names'])
+})
+test('A new name replaces the old one on claims, assignments and access',()=>{
+  const p=example()
+  human(p,mira,'move',{id:1,stage:'In progress'})
+  run(p,scout,'create_task',{...work,confidential:true,assignees:['Mira']})
+  assert.throws(()=>human(p,mira,'rename',{name:'leon'}),/taken/)
+  assert.throws(()=>human(p,mira,'rename',{name:'<b>'}),/letters/)
+  human(p,mira,'rename',{name:'June'})
+  const june={person:'June',agent:'Web',thread:'web:June'}
+  assert.doesNotMatch(JSON.stringify({...p,activity:[]}),/Mira/)
+  assert.equal(view(p,june).items[0].mine,true)
+  assert.equal(view(p,june).items.at(-1).title,work.title)
+  assert.equal(identify(p,'Bearer scout-17',true).person,'June')
+  assert.throws(()=>access(p,mira,{id:10,person:'Leon',allow:true}))
 })

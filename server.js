@@ -47,6 +47,7 @@ const assets = {
   ...Object.fromEntries(['docs.js','theme.js','docs-open.js','diagrams.js'].map(file => [file,['docs/'+file,'text/javascript']])),
   '': ['index.html','text/html'],
   'graph.js':['graph.js','text/javascript'],
+  'muuri.js':['node_modules/muuri/dist/muuri.module.js','text/javascript'],
   'app.js': ['app.js','text/javascript'],
   'style.css': ['style.css','text/css'],
   'sora.woff2': ['node_modules/@fontsource/sora/files/sora-latin-600-normal.woff2','font/woff2'],
@@ -164,7 +165,7 @@ export function serve({file=':memory:',shared,vite}={}) {
         subject = payload.sub
       }
       const cookie = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
-      if (locked && !['','app.js','graph.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
+      if (locked && !['','app.js','graph.js','muuri.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
         if (route.startsWith('docs/') && req.headers.accept?.includes('text/html'))
           return res.writeHead(302,{Location:path+'?next='+encodeURIComponent(route)}).end()
         return res.writeHead(401).end()
@@ -203,7 +204,7 @@ export function serve({file=':memory:',shared,vite}={}) {
       const person = cookie
       function identity(p) {
         if (isMcp) return identify(p,req.headers.authorization,!shared)
-        if (locked) return login.valid(cookie) ? web(shared.owner) : undefined
+        if (locked) return login.valid(cookie) ? web(p.people[0]) : undefined
         if (p.people.includes(person) && (!shared || p.members.some(m => m.person === person && m.subject === subject)))
           return web(person)
       }
@@ -231,14 +232,18 @@ export function serve({file=':memory:',shared,vite}={}) {
       })
       if (req.method === 'GET' && route.startsWith('docs/')) {
         const site = handbook({name:projects[path].name,...dispatch('docs',{})},path,brand)
-        if (route === 'docs/search.json') {
-          const extra = db.prepare('SELECT data FROM indexes WHERE path=?').get(path)
-          const index = searchIndex(site)
-          const data = extra && extra.data !== '[]' ? index.slice(0,-1)+','+extra.data.slice(1) : index
-          return res.writeHead(200,{'Content-Type':'application/json'}).end(data)
-        }
         const imported = navigation(db.prepare('SELECT meta FROM pages WHERE path=?').all(path)
           .map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
+        // The generated overview only stands in until the project has its own pages.
+        if (imported.pages.length) {
+          site.pages.shift()
+          site.groups.shift()
+        }
+        if (route === 'docs/search.json') {
+          const extra = db.prepare('SELECT data FROM indexes WHERE path=?').get(path)
+          const data = [searchIndex(site),extra?.data].map(d => d?.slice(1,-1)).filter(Boolean).join(',')
+          return res.writeHead(200,{'Content-Type':'application/json'}).end('['+data+']')
+        }
         const current = imported.pages.find(p => p.route === path+route)
         if (current) current.html = db.prepare('SELECT html FROM pages WHERE path=? AND route=?').get(path,current.route).html
         const page = current || (route === 'docs/' ? site.pages[0] : site.pages.find(p => p.route === path+route))
@@ -268,6 +273,8 @@ export function serve({file=':memory:',shared,vite}={}) {
       if (isMcp) return await mcp(req,res,dispatch,payload)
       check(route === 'action')
       const result = dispatch(payload.name,payload.args)
+      if (payload.name === 'rename' && !locked)
+        res.setHeader('Set-Cookie','member='+encodeURIComponent(result.person)+'; HttpOnly; SameSite=Strict; Path='+path+(keys?'; Secure':''))
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
     } catch (e) {
       if (res.headersSent) return res.end()

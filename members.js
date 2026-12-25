@@ -2,7 +2,7 @@ import { importSteps, exportSteps } from './steps.js'
 import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { access, check, record, run, view, expire } from './board.js'
+import { access, check, move, record, run, view, expire } from './board.js'
 
 const label = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/)
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -29,7 +29,24 @@ export function identify(p,auth,demo) {
   if (found) return {person:found.person,agent:found.agent,thread:found.thread}
 }
 
+// The name is stored wherever a person appears, so a rename rewrites the whole project state.
+export function rename(p,me,name) {
+  const parsed = label.safeParse(name)
+  check(parsed.success,'Use letters, numbers, spaces, dots or dashes')
+  const person = parsed.data
+  check(!p.people.some(n => n !== me.person && n.toLowerCase() === person.toLowerCase()),'That name is taken')
+  const swap = n => n === me.person ? person : n
+  Object.assign(p,JSON.parse(JSON.stringify(p),(key,value) =>
+    ['person','heldBy','decisionFor'].includes(key) ? swap(value) :
+    ['people','assignees'].includes(key) && Array.isArray(value) ? value.map(swap) :
+    key === 'thread' && value === 'web:'+me.person ? 'web:'+person : value))
+  if (person !== me.person) record(p,web(person),'renamed',null,{text:me.person+' is now '+person})
+  return {person}
+}
+
 export function human(p,me,name,args) {
+  if (name === 'move') return move(p,me,args)
+  if (name === 'rename') return rename(p,me,args.name)
   if (name === 'steps') return importSteps(p,me,args)
   if (name === 'markdown') return exportSteps(p,me)
   if (name === 'answer') {

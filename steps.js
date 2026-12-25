@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { check, record, validate, view, Refused } from './board.js'
+import { lane, waiting } from './graph.js'
 
 const label = z.string().trim().min(1).max(120).regex(/^[^\r\n]+$/)
 const number = z.union([z.int().positive(),label]).transform(String)
@@ -50,7 +51,7 @@ export function importSteps(p,me,args) {
         report.unchanged.push(step.number)
         continue
       }
-      if ((item.confidential && !step.confidential) || item.owner || next.items.some(i=>i.parent===item.id)
+      if ((item.confidential && !step.confidential) || (item.owner && item.owner.thread !== me.thread) || next.items.some(i=>i.parent===item.id)
           || p.activity.slice(prior.after).some(a=>a.id===item.id)) {
         report.conflicts.push(step.number)
         continue
@@ -58,18 +59,32 @@ export function importSteps(p,me,args) {
       report.changed.push(step.number)
     }
     batch.set(step.number,step)
-    const {state,dependsOn,purpose,parent, ...fields} = step
+    // Owner labels describe how someone runs their own agents, so they stay in the source file.
+    const {state,dependsOn,purpose,parent,owners, ...fields} = step
+    delete item.owner
+    if (state==='in progress') item.owner=me
     Object.assign(item,{points:null,scope:[],doneWhen:'',reason:'',decision:'',decisionFor:'',links:[],
       updatedAt:null,confidential:false,...fields,context:purpose,stage:states.get(state)})
   }
+  const nested = new Set(args.steps.map(s=>String(s.parent)))
   for (const step of batch.values()) {
     const item = numbers.get(step.number)
     if (step.parent) {
       const parent = numbers.get(step.parent)
+      if (parent && !next.items[parent.parent-1]?.number) delete parent.parent
       check(parent && parent.id !== item.id && !batch.get(step.parent)?.parent && !parent.parent &&
         parent.author.person===me.person && !parent.owner && parent.stage!=='Done','Step '+step.number+' · invalid parent')
       item.parent=parent.id
-    } else delete item.parent
+    } else if (nested.has(step.number) || next.items.some(i=>i.parent===item.id)) delete item.parent
+    else {
+      let group = next.items.find(i=>!i.number && i.phase===step.phase)
+      if (!group) {
+        group = {id:next.items.length+1,author:me,title:step.phase,phase:step.phase,stage:'Open',context:'',doneWhen:'',
+          points:null,scope:[],tags:[],issues:[],assignees:[],blockers:[],grants:[],confidential:false}
+        next.items.push(group)
+      }
+      item.parent=group.id
+    }
     item.blockers = step.dependsOn.map(n=>{
       check(numbers.has(n),'Step '+step.number+' · missing dependency '+n)
       return numbers.get(n).id
@@ -90,11 +105,10 @@ export function exportSteps(p,me) {
   const cell = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('|','\\|').replace(/\r?\n/g,'<br>')
   const lines=[]
   for (const [phase,items] of Map.groupBy(steps,i=>i.phase)) {
-    lines.push('## '+cell(phase),'','| Number | Title | State | Owners | Progress |','|---|---|---|---|---|')
+    lines.push('## '+cell(phase),'','| Number | Title | State | Claimed by | Progress |','|---|---|---|---|---|')
     for (const i of items.sort((a,b)=>a.order-b.order)) {
-      const state = [i.stage==='Open'?'Idle':i.stage,i.reason,i.blockedBy.length?'Blocked by '+i.blockedBy.join(', '):'',i.decision?i.decisionFor+' — '+i.decision:''].filter(Boolean).join(' · ')
-      const owners = i.assignees.length ? i.assignees : i.owners
-      lines.push('| '+[i.number,i.title,state,owners.join(', '),i.progress].map(cell).join(' | ')+' |')
+      const state = [lane(i),waiting(i.blockedBy),i.decision].filter(Boolean).join(' · ')
+      lines.push('| '+[i.number,i.title,state,i.owner?.person || i.assignees.join(', '),i.progress].map(cell).join(' | ')+' |')
     }
     lines.push('')
   }

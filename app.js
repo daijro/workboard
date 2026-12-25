@@ -1,15 +1,17 @@
-import { state, colors, rebuildGraph } from './graph.js'
+import Muuri from './muuri.js'
+import { state, lane, stages, colors, waiting, prerequisites, rebuildGraph } from './graph.js'
+// Muuri's default packer uses a blob worker, which our content security policy refuses.
+Muuri.defaultPacker = new Muuri.Packer()
 const $ = selector => document.querySelector(selector)
 const main = $('main'), dialog = $('dialog')
 const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const all = (list,fn) => list.map(fn).join('')
 const split = value => value.split(',').map(s => s.trim()).filter(Boolean)
-const tabs = ['Board','Steps','Decisions','Dependencies','Docs','Activity','Agents']
-const stages = ['Open','In progress','Review','Done']
+const tabs = ['Board','Decisions','Dependencies','Docs','Activity','Agents']
 const handoff = {done:'What’s done',left:'What’s left',tested:'How it was tested',risks:'Risks',branchOrPR:'Branch or PR',next:'Next step'}
 const sections = {background:'Background',repositories:'Repositories',connections:'Connections',decisions:'Decisions',preferences:'Preferences',verification:'Verification',next:'Next steps'}
 const item = id => board.items.find(i => i.id === Number(id))
-const who = a => [a.person,a.agent,a.thread].map(esc).join(' · ')
+const who = a => (a.agent==='Web' ? [a.person] : [a.person,a.agent,a.thread]).map(esc).join(' · ')
 const when = time => new Date(time).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
 const button = (label,action,id='',cls='') => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${esc(label)}</button>`
 const field = (name,label,value='',type='text',extra='required') => `<label>${esc(label)}${type==='area'
@@ -17,14 +19,26 @@ const field = (name,label,value='',type='text',extra='required') => `<label>${es
   : `<input name="${name}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`
 const form = (action,html,label,id='') => `<form data-action="${action}" data-id="${id}">${html}<button>${label}</button></form>`
 const options = list => all(list,s => `<option>${esc(s)}</option>`)
-const parts = id => board.items.filter(i => i.parent===id)
-const icon = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="${path}"/></svg>`
-const icons = ['M2 2h12v12H2z','M2 2h12v12H2zM5 8h6M8 5l3 3-3 3','M8 1l7 7-7 7-7-7z','M2 8l4 4 8-9']
-const points = i => i.points ? i.points+' pts' : 'Not rated'
-const owners = i => (i.assignees.length?i.assignees:i.owners || []).join(', ') || 'Unassigned'
-const statusText = i => '<span class="state" style="color:'+colors[state(i)]+'">'+esc(state(i))+'</span>'
-const score = i => `<span class="score">${icon('M2 14v-4h2v4zM7 14V7h2v7zM12 14V3h2v11z')}${points(i)}</span>`
-let board, stream, focusId, search='', tag='', toastTimer
+const parts = id => board.items.filter(i => i.parent===id).sort((a,b)=>a.rank-b.rank)
+const icon = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="${path}"/></svg>`
+const clock = 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 5v3.2l2 1.3'
+const marks = {Open:'M8 7.5v1',Done:'M4 8.3l2.7 2.7L12 5.5','In progress':'M6 4.5l5 3.5-5 3.5z',Blocked:clock,Paused:'M6 5v6M10 5v6',Review:'M8 4l4 4-4 4-4-4z','Needs user':'M6 6.3a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6 1M8 11.4v.2'}
+const points = i => i.points ? i.points+(i.points===1?' point':' points') : ''
+const claim = i => i.stage==='Done' ? '' : i.owner ? 'Claimed by '+i.owner.person : i.assignees.length ? 'Assigned to '+i.assignees.join(', ') : ''
+const facts = list => esc(list.filter(Boolean).join(' · '))
+const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
+// A reason may say "step 26". Add that step's title, so it can be read on its own.
+const named = text => esc(text).replace(/\bstep (\d+)\b/gi,(raw,n)=>{
+  const step=board.items.find(i=>i.number===n)
+  return step ? `${raw}, ${esc(step.title)}` : raw
+})
+const saved = (key,value) => {
+  try {
+    if (value===undefined) return JSON.parse(localStorage.getItem(key))
+    localStorage.setItem(key,JSON.stringify(value))
+  } catch { return null }
+}
+let board, stream, focusId, search='', tag='', toastTimer, steps=saved('steps')===true
 let tab = tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'Board'
 function toast(text) {
   const node = $('#toast')
@@ -66,88 +80,134 @@ async function connect() {
   if (/^docs\/[\w./-]*$/.test(next) && !next.includes('..')) return location.replace(next+location.hash)
   $('#signin').hidden=true
   $('#workspace').hidden=false
-  $('#org').textContent=location.pathname.split('/')[1]
-  $('#project').textContent=board.name
+  $('#project').textContent=board.name===board.brand ? '' : board.name
   $('header strong').textContent=document.title=board.brand
-  $('#member').textContent=board.me.person+(board.local?' · Switch':' · Sign out')
   render()
   stream = new EventSource('events')
   stream.onerror = () => {
     $('#status').textContent='Reconnecting'
+    $('#status').className='warn'
     if (stream.readyState === EventSource.CLOSED) showLogin()
   }
   stream.onmessage = event => {
     board = JSON.parse(event.data)
-    $('#status').textContent=board.local ? 'Local · Live' : 'Live'
+    $('#status').textContent='Live'
+    $('#status').className=''
     render()
-    if (dialog.open && focusId) {
+    if (dialog.open && focusId && !dragging) {
       if (!item(focusId)) dialog.close()
       else if (dialog.dataset.mode==='detail') detail(focusId,true)
     }
   }
 }
 
-function summary(entry) {
-  if (entry.next) return 'Next · '+entry.next
-  const source=item(entry.id)
-  if (entry.text!==source.progress || !source.progressHtml) return entry.text
-  const template=document.createElement('template')
-  template.innerHTML=source.progressHtml
-  return template.content.textContent
+const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 200
+// shortcut: touch screens scroll instead of dragging. The status menu in each item does the same job there.
+const canDrag = matchMedia('(pointer:fine)').matches
+let grids=[], stepGrid, dragging=false, justDragged=false
+function sortable(el,options,drop) {
+  return new Muuri(el,{dragEnabled:canDrag,dragStartPredicate:{distance:6},dragCssProps:{touchAction:'auto'},
+    layoutDuration:reduced,dragRelease:{duration:reduced},layoutOnInit:false,...options})
+    .on('dragStart',()=>dragging=true)
+    .on('dragEnd',()=>{justDragged=true;setTimeout(()=>justDragged=false)})
+    .on('dragReleaseEnd',async dropped=>{
+      dragging=false
+      try { await drop(dropped) } catch(e) {toast(e.message)}
+    })
 }
-function waiting(i) {
-  return i.blockedBy.map(b=>/^(Blocked · |Paused · |Decision from )/.test(b)?b:'Blocked by '+b).join(' · ')
+const ids = grid => grid.getItems().map(i=>Number(i.getElement().dataset.id))
+async function move(args) {
+  try {
+    await post('move',args)
+    board = await post('board',{})
+  } finally {
+    render()
+    if (dialog.dataset.mode==='detail' && focusId) detail(focusId,true)
+  }
+}
+function setStage(id,stage,before) {
+  if (stage!=='Blocked') return move({id,stage,before})
+  render()
+  show('What is blocking it?',form('move',`<input type="hidden" name="stage" value="Blocked">${before?`<input type="hidden" name="before" value="${before}">`:''}`+
+    field('reason',item(id).title,'','area'),'Mark as blocked',id),id)
 }
 
 function tile(i) {
-  const list = parts(i.id)
-  const names = i.owner || i.completedBy || list.find(c=>c.owner)?.owner
-  const warnings = i.stage === 'Done' ? [] : [...new Set(i.warnings.filter(w=>!list.some(c=>c.id===w.id)).flatMap(w=>w.paths))]
-  const latest = board.activity.findLast(a=>(a.id===i.id || list.some(c=>c.id===a.id)) && (a.text || a.next))
-  return `<button class="tile" data-do="open" data-id="${i.id}">
-    <span class="spread"><span class="num quiet">#${i.id}${i.confidential?' · Confidential':''}</span>${score(i)}</span>
+  const list = parts(i.id), done = list.filter(c=>c.stage==='Done').length
+  const people = [...new Set([i,...list].filter(c=>c.owner && c.stage!=='Done').map(c=>c.owner.person))]
+  const questions = [i,...list].filter(c=>c.decision)
+  const overlap = i.stage==='Done' ? [] : i.warnings.filter(w=>!list.some(c=>c.id===w.id))
+  const above = [steps && i.parent && item(i.parent)?.title,i.number && 'Step '+i.number,i.confidential && 'Confidential']
+  return `<div class="slot" data-id="${i.id}"><button class="tile" data-do="open" data-id="${i.id}">
+    ${above.some(Boolean)?`<small>${facts(above)}</small>`:''}
     <b>${esc(i.title)}</b>
-    ${i.decision || i.stage==='Paused' ? statusText(i):''}
-    <span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}<small>${esc(i.scope.join(', '))}</small></span>
-    ${list.length?`<small>Checklist · ${list.filter(c=>c.completedBy).length}/${list.length} done</small>`:''}
-    ${latest?`<small class="excerpt">${esc(summary(latest))}</small>`:''}
-    ${i.blockedBy.length?`<span class="bad">${esc(waiting(i))}</span>`:''}
-    ${warnings.length?`<span class="warn">Overlap · ${esc(warnings.join(', '))}</span>`:''}
-    <small>${names?who(names):esc(owners(i))}</small></button>`
+    ${list.length?`<span class="meter">${all(stages.toReversed(),s=>{
+      const n=list.filter(c=>lane(c)===s).length
+      return n?`<i style="flex:${n};background:${s==='Open'?'var(--edge)':colors[s]}"></i>`:''
+    })}</span><small>${facts([`${done} of ${list.length} done`,...['In progress','Blocked','Review'].map(s=>{
+      const n=list.filter(c=>lane(c)===s).length
+      return n && n+' '+s.toLowerCase()
+    })])}</small>`:''}
+    ${i.blockedBy.length && i.stage!=='Done'?`<span class="why ${lane(i)==='Blocked'?'bad':''}">${named(waiting(i.blockedBy))}</span>`:''}
+    ${questions.length?`<span class="why warn">Needs ${esc([...new Set(questions.map(c=>c.decisionFor===board.me.person?'you':c.decisionFor))].join(', '))}</span>`:''}
+    ${overlap.length?`<span class="why warn">Overlaps ${esc(overlap.map(w=>w.title).join(', '))}</span>`:''}
+    ${i.tags.length?`<span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</span>`:''}
+    ${people.length||claim(i)||i.points?`<small class="spread"><span>${people.length?'Claimed by '+esc(people.join(', ')):esc(claim(i))}</span>${points(i)}</small>`:''}
+  </button></div>`
 }
 
-function lanes() {
+function drawLanes() {
+  grids.splice(0).forEach(g=>g.destroy())
   const matches = i => (!tag || i.tags.includes(tag)) && (!search || [i.title,i.context,i.doneWhen,i.phase,i.number,i.progress,i.decision,...i.tags,...i.issues,...i.scope,
     ...board.activity.filter(a=>a.id===i.id).map(a=>[a.text,a.done,a.left,a.tested,a.risks,a.next,a.branchOrPR].join(' '))]
     .join(' ').toLowerCase().includes(search.toLowerCase()))
-  const roots = board.items.filter(i=>!i.parent && (matches(i) || parts(i.id).some(matches)))
-  $('#lanes').innerHTML = all(stages,(s,n)=>{
-    const tasks = roots.filter(i=>(stages.includes(i.stage)?i.stage:'Open')===s)
-    return `<section class="lane"><div class="spread"><h3 class="${n===3?'good':''}">${icon(icons[n])}${s}</h3><small>${tasks.length}</small></div>
-      ${all(tasks,tile) || '<small>No tasks</small>'}</section>`
+  const cards = board.items.filter(i=>steps ? !i.group && matches(i) : !item(i.parent) && (matches(i) || parts(i.id).some(matches)))
+    .sort((a,b)=>a.rank-b.rank)
+  // Review only appears while something is in it, next to Done unless it was dragged elsewhere.
+  const order = saved('lanes') || []
+  const at = s => order.includes(s) ? order.indexOf(s) : order.indexOf('Done')-.5
+  const shown = stages.filter(s=>s!=='Review' || cards.some(i=>lane(i)===s)).sort((a,b)=>at(a)-at(b))
+  $('#lanes').style.setProperty('--count',shown.length)
+  $('#lanes').innerHTML = all(shown,s=>{
+    const tasks = cards.filter(i=>lane(i)===s)
+    return `<section class="lane" data-stage="${s}" aria-label="${s}"><div class="box">
+      <h2 class="spread">${s}<small>${tasks.length}</small></h2><div class="cards">${all(tasks,tile)}</div></div></section>`
   })
-  $('#restricted').innerHTML=all(board.restricted.filter(t=>t.toLowerCase().includes(search.toLowerCase())),t=>`<p class="quiet">Restricted · ${esc(t)}</p>`)
+  const columns = sortable('#lanes',{dragHandle:'h2',layoutOnInit:true},()=>{
+    saved('lanes',columns.getItems().map(i=>i.getElement().dataset.stage))
+    render()
+  })
+  const cardGrids = [...document.querySelectorAll('.cards')].map(el=>
+    sortable(el,{dragContainer:document.body,dragSort:()=>cardGrids,dragAutoScroll:{targets:[{element:window,axis:Muuri.AutoScroller.AXIS_Y},{element:$('.lanes-scroll'),axis:Muuri.AutoScroller.AXIS_X}]}},dropped=>{
+      const id=Number(dropped.getElement().dataset.id), order=ids(dropped.getGrid())
+      const stage=dropped.getGrid().getElement().closest('.lane').dataset.stage, before=order[order.indexOf(id)+1]
+      return stage===lane(item(id)) ? move({id,before}) : setStage(id,stage,before)
+    }).on('dragInit',i=>{
+      i.getElement().style.width=i.getWidth()+'px'
+    }).on('layoutStart',()=>queueMicrotask(()=>columns.refreshItems().layout(true))))
+  grids = [columns,...cardGrids]
+  cardGrids.forEach(g=>g.layout(true))
+  $('#restricted').innerHTML=all(board.restricted.filter(t=>t.toLowerCase().includes(search.toLowerCase())),t=>`<p>Restricted · ${esc(t)}</p>`)
 }
 
 function boardPage() {
   const tags = [...new Set(board.items.flatMap(i=>i.tags))]
-  const notice = board.notices.at(-1)
-  main.innerHTML=`<div class="bar"><h1>Project board</h1><div class="grow"></div>
-    <input id="search" aria-label="Search work" type="search" value="${esc(search)}" placeholder="Search tasks and notes">
-    <select id="filter" aria-label="Tag"><option value="">All tags</option>${options(tags)}</select>
-    ${button('+ New task','new')}</div>
-    
-    <div class="lower"><section><h2>Workload <small>· difficulty points</small></h2>
-    <table><thead><tr><th>Person</th><th>Open</th><th>In progress</th><th>Done</th></tr></thead>
-    <tbody>${all(board.workload,w=>`<tr><td>${esc(w.person || 'Unassigned')}</td>${all([w.open,w.active,w.done],v=>`<td>${+v.toFixed(1)}</td>`)}</tr>`)}</tbody></table></section>
-    <section><h2>Ready for you</h2>${all(board.suggestions,id=>button('#'+id+'  '+item(id).title+' · '+points(item(id)),'open',id,'line')) ||
-    '<p class="quiet">No work free of visible conflicts. Check overlaps with the owners.</p>'}
-    <p class="quiet">Available to claim with no known overlap in your view.</p></section></div>
-    ${notice?`<p class="warn">#${notice.id} · ${notice.action==='finish'?'Finished. Update Docs if decisions changed.':'Claim expired. Last progress saved.'} · ${when(notice.at)}</p>`:''}<div class="lanes" id="lanes"></div><div id="restricted"></div>`
-  $('#filter').value=tag
-  $('#filter').onchange=e=>{tag=e.target.value;lanes()}
-  $('#search').oninput=e=>{search=e.target.value;lanes()}
-  lanes()
+  const lapsed = board.notices.findLast(n=>n.action==='claim expired' && item(n.id)?.stage==='Open')
+  main.innerHTML=`<div class="bar"><h1>Board</h1>
+    ${board.items.some(i=>i.group)?`<div class="switch" role="group" aria-label="Show">${button('Tasks','view','','')}${button('Steps','view','steps','')}</div>`:''}
+    <div class="grow"></div>
+    <input id="search" aria-label="Search work" type="search" value="${esc(search)}" placeholder="Search">
+    ${tags.length?`<select id="filter" aria-label="Tag"><option value="">All tags</option>${options(tags)}</select>`:''}
+    ${button('New task','new','','primary')}</div>
+    ${lapsed?`<p class="notice">An agent stopped reporting, so its claim was released. Its last progress is saved. ${button(item(lapsed.id).title,'open',lapsed.id,'ref')}</p>`:''}
+    <div class="lanes-scroll"><div id="lanes"></div></div><div id="restricted"></div>`
+  for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',(b.dataset.id==='steps')===steps)
+  if (tags.length) {
+    $('#filter').value=tag
+    $('#filter').onchange=e=>{tag=e.target.value;drawLanes()}
+  }
+  $('#search').oninput=e=>{search=e.target.value;drawLanes()}
+  drawLanes()
 }
 
 function entries(labels,values) {
@@ -158,36 +218,37 @@ function comment(text) {
     item(id) ? space+button('#'+id+' '+item(id).title,'open',id,'ref') : raw)
 }
 function activity(list) {
-  return all(list.toReversed(),a=>`<article><div class="spread"><b>${esc(a.action.replaceAll('_',' '))} ${a.id?button('#'+a.id,'open',a.id,'link'):''}</b>
-    <time>${when(a.at)}</time></div><small>${who(a.actor)}</small>
-    ${a.thread||a.person?`<p>${esc([a.person,a.thread].filter(Boolean).join(' · '))}</p>`:''}
+  return all(list.toReversed(),a=>`<article class="entry"><div class="spread"><span><b>${esc(a.action.replaceAll('_',' '))}</b>
+    ${item(a.id) && a.id!==focusId?button(item(a.id).title,'open',a.id,'link'):''}</span><small>${who(a.actor)} · ${when(a.at)}</small></div>
+    ${a.thread||a.person?`<p>${facts([a.person,a.thread])}</p>`:''}
     ${a.changed?'<p>'+esc(a.changed.join(', '))+'</p>':''}
-    ${a.text?`<p>${a.action==='note'?comment(a.text):esc(a.text)}</p>`:''}${a.tested?entries(handoff,a):''}</article>`)
+    ${a.text && a.action!=='import step'?`<p>${a.action==='note'?comment(a.text):esc(a.text)}</p>`:''}${a.tested?entries(handoff,a):''}</article>`) || '<p>Nothing yet</p>'
 }
 function agentsPage() {
-  main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Connect each thread to <code>${esc(location.href.split('#')[0])}mcp</code> over Streamable HTTP.</p>
-    ${all(board.agents,a=>`<div class="spread"><p>${who(a)}</p>${a.person===board.me.person?button('Revoke','revoke',a.thread):''}</div>`)}
-    <article><h2>Connect a thread</h2><p class="quiet">Each token belongs to one person and one unique thread. Revoking it releases its claims.</p>
-    ${form('register',field('agent','Agent name')+field('thread','Thread ID'),'Create token')}</article>
-    ${button('Export visible board','export')}</div>`
+  main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> and give each thread its own token.</p>
+    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread])}</small></span>${a.person===board.me.person?button('Revoke','revoke',a.thread):''}</div>`)}
+    ${form('register',field('agent','Agent name')+field('thread','Thread ID'),'Create token')}
+    <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section></div>`
 }
 function render() {
+  if (dragging) return
   const agentDraft=main.querySelector('form[data-action=register]')
   const active=document.activeElement
   const cursor=active.selectionStart
+  $('#member').textContent=board.me.person
   $('nav').innerHTML=all(tabs,t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${t}</button>`)
   const questions=board.items.filter(i=>i.decision)
   const mine=questions.filter(i=>i.decisionFor===board.me.person)
   if (questions.length) {
     const node=$('nav [data-id=Decisions]')
-    node.textContent+=' · '+questions.length
+    node.textContent+=' '+questions.length
     node.className='attention'
   }
   if (tab==='Board') boardPage()
-  if (tab==='Steps') stepsPage()
   if (tab==='Decisions') {
-    const list = items => all(items,i=>button('#'+i.id+' '+i.title+' · '+i.decisionFor+' — '+i.decision,'open',i.id,'line')) || '<p class="quiet">Nothing waiting</p>'
-    main.innerHTML='<div class="reading"><h1>Waiting for you</h1>'+list(mine)+'<article><h2>Other decisions</h2>'+list(questions.filter(i=>!mine.includes(i)))+'</article></div>'
+    const list = items => all(items,i=>`<button class="line" data-do="open" data-id="${i.id}"><span>${esc(i.title)}<small>${esc(i.decision)}</small></span><small>${esc(i.decisionFor)}</small></button>`) || '<p>Nothing is waiting.</p>'
+    main.innerHTML='<div class="reading"><h1>Decisions</h1><section><h2>Waiting for you</h2>'+list(mine)+'</section>'+
+      (questions.length>mine.length?'<section><h2>Waiting for others</h2>'+list(questions.filter(i=>!mine.includes(i)))+'</section>':'')+'</div>'
   }
   if (tab==='Activity') main.innerHTML='<div class="reading"><h1>Activity</h1>'+activity(board.activity)+'</div>'
   if (tab==='Agents') {
@@ -199,19 +260,20 @@ function render() {
   if (active.id==='search' && $('#search')) {$('#search').focus();$('#search').setSelectionRange(cursor,cursor)}
 }
 function docsPage() {
-  main.innerHTML=`<div class="reading"><div class="spread"><h1>Knowledge transfer</h1><a href="docs/_board/">Read handbook →</a></div>
-    <p>Review for private information before publishing to everyone on this project.</p>
-    ${button('+ Draft context','draft')}
-    ${all(board.drafts,d=>`<article><small>Private draft · ${who(d.author)}</small>${entries(sections,d)}
-    <div class="row">${button('Publish to project','publish',d.ref)}${button('Discard','discard',d.ref)}</div></article>`)}
-    <article><h2>Published handoffs</h2>${all(board.docs,(d,n)=>`<a class="line" href="docs/_board/${n+7}">${who(d.author)} · ${when(d.at)}</a>`)}</article></div>`
+  main.innerHTML=`<div class="reading"><div class="spread"><h1>Drafts</h1><a href="docs/">Read the docs</a></div>
+    <p>A draft is private until you publish it to everyone on this project. Check it for private details first.</p>
+    ${button('New draft','draft')}
+    ${all(board.drafts,d=>`<section>${entries(sections,d)}
+    <div class="row actions">${button('Publish','publish',d.ref,'primary')}${button('Discard','discard',d.ref)}</div></section>`)}
+    ${board.docs.length?`<section><h2>Published</h2>${all(board.docs,(d,n)=>`<a class="line" href="docs/_board/${n+1}">${esc(d.author.person)}<small>${when(d.at)}</small></a>`)}</section>`:''}</div>`
 }
 async function graph() {
   const {renderDiagrams} = await import('./diagrams.js')
   if (tab!=='Dependencies') return
-  main.innerHTML='<h1>Dependencies</h1><p>Solid arrows show prerequisites. Dotted arrows connect checklists and repositories.</p><div class="prose" id="graph"><div class="drawing"></div></div>'
+  main.innerHTML='<h1>Dependencies</h1><p>An arrow points from what comes first to what waits for it.</p><div class="prose" id="graph"><div class="drawing"></div></div>'
   $('#graph .drawing').textContent=rebuildGraph(board).mermaid
-  main.insertAdjacentHTML('beforeend',all(board.items,i=>button('#'+i.id+' '+i.title+' · '+(i.blockedBy.length?waiting(i):state(i)),'open',i.id,'line')))
+  const stuck=board.items.filter(i=>i.blockedBy.length && i.stage!=='Done')
+  if (stuck.length) main.insertAdjacentHTML('beforeend','<section class="reading"><h2>Waiting</h2>'+all(stuck,i=>`<button class="line" data-do="open" data-id="${i.id}"><span>${esc(i.title)}<small>${named(waiting(i.blockedBy))}</small></span></button>`)+'</section>')
   const container=$('#graph')
   await renderDiagrams()
   const svg=container.querySelector('svg')
@@ -219,7 +281,7 @@ async function graph() {
   const width=svg.viewBox.baseVal.width
   let zoom=1
   const controls=document.createElement('div')
-  controls.className='row'
+  controls.className='row zoom'
   const resize=factor=>{
     zoom=Math.max(.1,Math.min(4,factor))
     svg.style.minWidth='0'
@@ -233,20 +295,32 @@ async function graph() {
     controls.append(control)
   }
   container.before(controls)
-  resize(1)
+  resize(Math.min(1,container.clientWidth/width))
 }
 
 function show(title,html,id,mode='form') {
   focusId=id
   document.body.append($('#toast'))
+  stepGrid?.destroy()
+  stepGrid=null
   dialog.dataset.mode=mode
-  dialog.innerHTML=`<div class="spread"><h1 id="dialogtitle">${esc(title)}</h1>${button('Close','close')}</div>${html}`
+  dialog.closedBy=mode==='detail'?'any':'closerequest'
+  dialog.innerHTML=`<div class="top"><h1 id="dialogtitle">${esc(title)}</h1><button type="button" class="link" data-do="close" aria-label="Close">${icon('M3 3l10 10M13 3L3 13')}</button></div>${html}`
   if (!dialog.open) dialog.showModal()
   dialog.scrollTop=0
 }
 function issueLink(issue) {
   const [repo,n]=issue.split('#')
   return `<a rel="noreferrer" target="_blank" href="https://github.com/${esc(board.repos[repo].github)}/issues/${n}">${esc(issue)}</a>`
+}
+function stepRow(c) {
+  const waits=c.stage==='Done' ? [] : prerequisites(c.blockedBy)
+  const why=c.stage==='Done' ? '' : waiting(c.blockedBy.filter(b=>!waits.includes(b)))
+  return `<li class="step" data-do="open" data-id="${c.id}" style="--tone:${colors[state(c)]}">
+    <span class="dot" role="img" aria-label="${esc(state(c))}">${icon(marks[state(c)])}</span>
+    <div><button data-do="open" data-id="${c.id}">${esc(c.title)}</button>
+      <div class="note">${why?named(why):c.progressHtml || esc(c.context)}</div></div>
+    <small>${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${esc(claim(c))}</small></li>`
 }
 function detail(id,refresh=false) {
   const i=item(id)
@@ -260,38 +334,43 @@ function detail(id,refresh=false) {
   const targets=[...board.people.map(person=>({person})),...board.agents]
   const scroll=dialog.scrollTop, draft=dialog.querySelector('[name=text]')?.value || ''
   const typing=dialog.contains(document.activeElement) && document.activeElement.name==='text'
-  show('#'+i.id+'  '+i.title,`
-    <p class="quiet">${statusText(i)} · ${points(i)} · ${esc(i.scope.join(', ') || 'Scope unknown')} ${i.confidential?'· Confidential':''}</p>
-    ${i.parent?button('← '+item(i.parent).title,'open',i.parent,'link'):''}
-    <div class="row">${all(i.issues,issueLink)}${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</div>
-    <h2>Pick up here</h2><p>${esc(i.context || i.doneWhen)}</p>
-    ${hand?entries(handoff,hand):''}
-    ${i.progressHtml || ''}
-    ${all(i.links||[],l=>`<a rel="noreferrer" href="${esc(l.url)}">${esc(l.title)}</a> `)}
-    ${i.decision?`<p class="warn">Needs ${esc(i.decisionFor)} · ${esc(i.decision)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}`:''}
-    ${['Paused','Blocked'].includes(i.stage)?button('Resume','resume',id):''}
-    <p><a href="docs/">Project docs ↗</a> · <a href="docs/_board/3">Decisions ↗</a></p>
-    <h3>Done when</h3><p>${esc(i.doneWhen || 'Missing · fill in before finishing')}</p>
-    ${i.blockedBy.length?`<p class="bad">${esc(waiting(i))}</p>`:''}
-    ${all(i.warnings.filter(w=>!list.some(c=>c.id===w.id)),w=>`<p class="warn">Overlap on ${esc(w.paths.join(', '))} with #${w.id} ${esc(w.title)}</p>`)}
-    ${i.assignees.length?`<p>Assigned · ${esc(i.assignees.join(', '))}</p>`:''}
-    ${i.owner?`<p>${who(i.owner)} · until ${when(i.until)}</p>`:''}
-    <div class="row">
-    ${eligible?button(i.stage==='Review'?'Take over':'Claim','claim',id):''}
-    ${i.mine?button('Update','progress',id)+button('Pause or ask','hold',id)+button('Hand off','handoff',id)+button('Finish','finish',id)+button('Release','release',id):''}
-    ${author && !i.owner && i.stage!=='Done'?button('Edit','edit',id):''}
-    ${author && !i.parent && !i.owner && i.stage!=='Done'?button('+ Checklist item','part',id):''}
+  const open=refresh ? [...dialog.querySelectorAll('details')].map(d=>d.open) : []
+  const comments=history.filter(a=>a.action==='note'), log=history.filter(a=>a.action!=='note')
+  const done=list.filter(c=>c.stage==='Done').length
+  show(i.title,`
+    <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
+      <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && 'Confidential',claim(i),i.until && 'until '+when(i.until)])}</small></div>
+    ${item(i.parent)?button('← '+item(i.parent).title,'open',i.parent,'link'):''}
+    ${i.context?`<p>${esc(i.context)}</p>`:''}
+    ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
+    ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)} · ${esc(i.decision)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
+    ${all(i.warnings.filter(w=>i.stage!=='Done' && !list.some(c=>c.id===w.id)),w=>`<p class="notice warn">Touches ${esc(w.paths.join(', '))}, like ${button(w.title,'open',w.id,'ref')}</p>`)}
+    ${list.length?`<ol class="steps">${all(list,stepRow)}</ol>`:''}
+    ${i.progressHtml?`<h2>Progress</h2><div class="prose">${i.progressHtml}</div>`:''}
+    ${hand?'<h2>Handoff</h2>'+entries(handoff,hand):''}
+    ${i.doneWhen?`<h2>Done when</h2><p>${esc(i.doneWhen)}</p>`:''}
+    ${i.issues.length||i.links?.length||i.tags.length?`<div class="row">${all(i.issues,issueLink)}${all(i.links||[],l=>`<a rel="noreferrer" href="${esc(l.url)}">${esc(l.title)}</a>`)}${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</div>`:''}
+    <div class="row actions">
+    ${eligible?button('Claim','claim',id,'primary'):''}
+    ${i.mine?button('Post update','progress',id,'primary')+button('Finish','finish',id)+button('Hand off','handoff',id)+button('Pause or ask','hold',id):''}
+    ${author && !i.parent && !i.owner && i.stage!=='Done'?button('Add step','part',id):''}
+    ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
     </div>
     ${eligible && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
-    ${i.confidential && i.grants?`<details><summary>Access · creator only by default</summary>
-    ${all(i.grants,g=>`<div class="spread">${esc(g.thread || g.person)} ${button('Remove','remove',i.grants.indexOf(g))}</div>`)}
+    ${i.confidential && i.grants?`<details><summary>Who can read this</summary>
+    ${all(i.grants,g=>`<div class="line">${esc(g.thread || g.person)} ${button('Remove','remove',i.grants.indexOf(g))}</div>`)}
     ${form('access','<select aria-label="Access target" name="target">'+all(targets,a=>`<option value="${esc(JSON.stringify({person:a.person,thread:a.thread}))}">${esc(a.person)} · ${esc(a.thread || 'all threads')}</option>`)+'</select>','Grant access',id)}</details>`:''}
-    ${i.group?'<section><h2>Checklist</h2>'+all(list,c=>`<button class="line" data-do="open" data-id="${c.id}"><span>#${c.id} ${esc(c.title)} · ${esc(c.owner?.person || c.completedBy?.person || owners(c))}</span>${statusText(c)}</button>`)+'</section>':''}
-    ${i.mentionedBy?.length?'<section><h3>Mentioned in</h3>'+all(i.mentionedBy,n=>button('#'+n+' '+item(n).title,'open',n,'line'))+'</section>':''}
-    <section><h2>Comments</h2>${form('note',field('text','Use # followed by a task or checklist ID to link it',refresh?draft:'','area'),'Post comment',id)}
-    ${activity(history.filter(a=>a.action==='note'))}</section>
-    <details><summary>Work history</summary>${activity(history.filter(a=>a.action!=='note'))}</details>`,i.id,'detail')
+    ${i.mentionedBy?.length?'<h2>Mentioned in</h2>'+all(i.mentionedBy,n=>button(item(n).title,'open',n,'line')):''}
+    <h2>Comments</h2>${comments.length?activity(comments):''}
+    ${form('note',`<textarea name="text" required aria-label="Comment" placeholder="Write a comment. Type #${i.id} to link this item from another one.">${esc(refresh?draft:'')}</textarea>`,'Comment',id)}
+    ${log.length?`<details><summary>History</summary>${activity(log)}</details>`:''}`,i.id,'detail')
+  $('#stage').onchange=e=>Promise.resolve(setStage(id,e.target.value)).catch(e=>toast(e.message))
+  if (list.length) stepGrid=sortable('.steps',{dragAxis:'y',layoutOnInit:true,layoutDuration:reduced},dropped=>{
+    const order=ids(stepGrid), moved=Number(dropped.getElement().dataset.id)
+    return move({id:moved,before:order[order.indexOf(moved)+1]})
+  })
   if (refresh) {
+    dialog.querySelectorAll('details').forEach((d,n)=>d.open=open[n])
     if (typing) dialog.querySelector('[name=text]').focus()
     dialog.scrollTop=scroll
   }
@@ -299,14 +378,14 @@ function detail(id,refresh=false) {
 
 function editor(i={},parent) {
   const list = key => (i[key] || []).join(', ')
-  const text=field('title','High-level title · visible to everyone',i.title)+field('context','Context and starting point',i.context,'area')+
-    field('doneWhen','Done when',i.doneWhen,'area')+field('points','Difficulty · 1 to 10',i.id ? i.points : 3,'number','required min="1" max="10"')+
-    field('scope','Repos or paths · '+Object.keys(board.repos).join(', '),list('scope') || parent?.scope.join(', '))+
-    field('tags','Tags',list('tags'),'text','')+field('assignees','Assign · '+board.people.join(', '),list('assignees'),'text','')+
-    field('blockers','Blocked by task numbers',list('blockers'),'text','')+field('issues','GitHub issues · repo#number',list('issues'),'text','')+
-    `<label class="row"><input type="checkbox" name="confidential" ${i.confidential?'checked disabled':''}> Confidential</label>`+
+  const text=field('title','Title, visible to everyone',i.title)+field('context','What is this about, and where to start',i.context,'area')+
+    field('doneWhen','Done when',i.doneWhen,'area')+field('scope','Repos or paths, separated by commas',list('scope') || parent?.scope.join(', '),'text','required list="repos"')+
+    '<datalist id="repos">'+options(Object.keys(board.repos))+'</datalist>'+field('points','Difficulty, 1 to 10',i.id ? i.points : 3,'number','required min="1" max="10"')+
+    `<details><summary>More options</summary><div class="form">${field('tags','Tags',list('tags'),'text','')}${field('assignees','Assign to · '+board.people.join(', '),list('assignees'),'text','')}`+
+    field('blockers','Waits for · item numbers',list('blockers'),'text','')+field('issues','GitHub issues · repo#number',list('issues'),'text','')+
+    `<label class="row"><input type="checkbox" name="confidential" ${i.confidential?'checked disabled':''}> Confidential, others see only the title</label></div></details>`+
     (parent?`<input type="hidden" name="parent" value="${parent.id}">`:'')
-  show(i.id?'Edit task':parent?'Add checklist item':'New task','<p class="quiet">Separate lists with commas. Keep titles safe to share.</p>'+form(i.id?'edit_task':'create_task',text,'Save',i.id),i.id || parent?.id)
+  show(i.id?'Edit':parent?'Add step to '+parent.title:'New task',form(i.id?'edit_task':'create_task',text,'Save',i.id),i.id || parent?.id)
 }
 
 async function action(name,args) {
@@ -316,7 +395,7 @@ async function action(name,args) {
   board = await post('board',{})
   render()
   if (result.token) return show('Thread token','<p>Shown once. Store it in your client’s secret manager.</p><code>'+esc(result.token)+'</code>')
-  if (result.id) {
+  if (result.id && name!=='move') {
     if (name==='note' && dialog.querySelector('[name=text]')?.value===args.text) dialog.querySelector('[name=text]').value=''
     detail(result.id,dialog.dataset.mode==='detail' && focusId===result.id)
   }
@@ -338,6 +417,7 @@ document.addEventListener('submit',async event=>{
     args.confidential=el.elements.confidential.checked
   }
   if (name==='hold') for (const k of ['reason','decisionFor','decision']) if (!args[k]) delete args[k]
+  if (name==='move' && args.before) args.before=Number(args.before)
   if (name==='access') args={id:args.id,...JSON.parse(args.target),allow:true}
   event.submitter.disabled=true
   try { if (name==='preview') await preview(args.file); else await action(name,args) } catch(e) { toast(e.message) }
@@ -351,7 +431,7 @@ dialog.onclose=()=>{
 }
 document.addEventListener('click',async event=>{
   const el=event.target.closest('[data-do]')
-  if (!el) return
+  if (!el || justDragged || event.target.closest('.step a')) return
   const {do:cmd,id:key}=el.dataset, id=Number(key)
   try {
     if (cmd==='tab') {
@@ -364,12 +444,19 @@ document.addEventListener('click',async event=>{
       await fetch('logout',{method:'POST'})
       return showLogin()
     }
+    if (cmd==='view') {
+      steps=key==='steps'
+      saved('steps',steps)
+      return render()
+    }
+    if (cmd==='account') return show('Your name','<p>Everyone on this board sees it on what you claim, finish and write.</p>'+form('rename',field('name','Name',board.me.person,'text','required maxlength="64" autocomplete="nickname"'),'Save')+
+      '<div class="row actions">'+button(board.local?'Switch person':'Sign out','logout')+'</div>')
     if (cmd==='close') return dialog.close()
     if (cmd==='open') return detail(id)
     if (cmd==='new') return editor()
     if (cmd==='part') return editor({},item(id))
     if (cmd==='edit') return editor(item(id))
-    if (cmd==='answer'||cmd==='resume') return show(cmd==='answer'?'Record decision':'Resume work',form(cmd,field('text',cmd==='answer'?'Answer':'What changed?','','area'),'Save',id),id)
+    if (cmd==='answer') return show('Your answer',form(cmd,field('text',item(id).decision,'','area'),'Save',id),id)
     if (cmd==='hold') return show('Pause or ask',form(cmd,'<label>State<select name="state">'+options(['Paused','Blocked','Open'])+'</select></label>'+field('reason','Reason for pause or block','','area','')+field('decisionFor','Decision needed from','','text','')+field('decision','Question · required for Open','','area',''),'Release claim',id),id)
     if (cmd==='import') return show('Preview steps',form('preview','<input type="file" aria-label="Steps JSON" name="file" accept=".json" required>','Preview'))
     if (cmd==='draft') return show('Draft project context',form('draft_docs',all(Object.entries(sections),([k,v])=>field(k,v,'','area')),'Save for private review'))
@@ -390,27 +477,10 @@ document.addEventListener('click',async event=>{
     if (cmd==='publish'||cmd==='discard') {
       if (confirm(cmd==='publish'?'Share this exact draft with the project? Check it contains no confidential or private details.':'Discard this private draft?')) await action(cmd,{ref:key})
     }
-    if (cmd==='claim'||cmd==='release') await action(cmd,{id})
+    if (cmd==='claim') await action(cmd,{id})
   } catch(e) {toast(e.message)}
 })
 connect()
-
-function stepsPage() {
-  const steps=board.items.filter(i=>i.number)
-  main.innerHTML=`<div class="reading"><div class="bar"><h1>Project steps</h1><span class="grow"></span>
-    ${button('Import JSON','import')}${button('Export Markdown','markdown')}</div>
-    ${steps.some(i=>!i.points || !i.scope.length)?'<p class="quiet">Unrated steps are excluded from point totals. Overlap checks require a known scope.</p>':''}
-    ${all([...Map.groupBy(steps,i=>i.phase)],([phase,items])=>`<section><h2>${esc(phase)}</h2>
-      ${all(items.sort((a,b)=>a.order-b.order),i=>`<article>
-        <div class="spread">${button(i.number+' · '+i.title,'open',i.id,'ref')}${statusText(i)}</div>
-        <p>${esc(i.context)}</p><small>${esc([owners(i),i.points?points(i):'',...i.scope].filter(Boolean).join(' · '))}</small>
-        ${i.doneWhen?'<p><b>Done when</b> · '+esc(i.doneWhen)+'</p>':'<small> · Missing done criteria</small>'}
-        ${i.decision?`<p class="warn">${esc(i.decisionFor)} · ${esc(i.decision)}</p>`:''}
-        ${i.blockedBy.length?`<p class="bad">${esc(i.blockedBy.join(' · '))}</p>`:''}
-        ${i.progressHtml||''}
-      </article>`)}
-    </section>`) || '<p>No imported steps yet.</p>'}</div>`
-}
 
 async function preview(file) {
   const data=JSON.parse(await file.text())

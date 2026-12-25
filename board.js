@@ -1,4 +1,4 @@
-import { rebuildGraph } from './graph.js'
+import { rebuildGraph, lane, stages, waiting } from './graph.js'
 import { forbidden } from './docs/render.mjs'
 import { z } from 'zod'
 
@@ -13,7 +13,7 @@ const fields = {
 }
 const planning = {
   context: body, tags: z.array(line).max(12), assignees: z.array(line).max(40),
-  blockers: z.array(id).max(50).describe('Prerequisite top-level task IDs'),
+  blockers: z.array(id).max(50).describe('Prerequisite task or checklist item IDs'),
   issues: z.array(line).max(25).describe('Configured repo and issue number, e.g. A#12'),
   confidential: z.boolean().describe('Only creator and explicit grants can read details')
 }
@@ -44,6 +44,12 @@ export function check(ok, message = 'Unavailable') {
   if (!ok) throw new Refused(message)
 }
 export const lease = 15 * 60 * 1000
+const byHand = me => me.thread === 'web:'+me.person
+// An agent's claim lapses when it goes silent. A person's claim stays until they move the card.
+const until = me => byHand(me) ? undefined : Date.now() + lease
+// The first drag gives every item a rank. Newer items follow by age.
+const place = i => i.rank ?? 1e9 + i.id
+const inOrder = items => items.toSorted((a,b) => place(a) - place(b))
 export function record(p, actor, action, item, details = {}) {
   p.activity.push({ at: Date.now(), actor, action, id: item?.id, ...details })
 }
@@ -120,8 +126,10 @@ function stage(p,item,me) {
   if (!parts.length) return item.stage
   if (parts.some(i => !canRead(p,i,me))) return 'Checklist'
   if (parts.every(i => i.stage === 'Done')) return 'Done'
-  if (parts.some(i => i.owner)) return 'In progress'
+  if (item.lane) return item.lane
+  if (parts.some(i => i.stage === 'In progress')) return 'In progress'
   if (parts.some(i => i.stage === 'Review')) return 'Review'
+  if (parts.every(i => i.stage === 'Done' || blockers(p,i,me).length)) return 'Blocked'
   return parts.some(i => i.stage === 'Done') ? 'In progress' : 'Open'
 }
 
@@ -149,9 +157,10 @@ function workload(p,items) {
 export function view(p,me) {
   const visible = p.items.filter(i => canRead(p,i,me))
   const ids = new Set(visible.map(i => i.id))
+  const ranks = new Map(inOrder(visible).map((i,n) => [i.id,n]))
   const items = visible.map(i => {
-    const { grants, ...item } = i
-    return { ...item, stage:stage(p,i,me), group:children(p,i).length > 0,
+    const { grants, owners, lane, ...item } = i
+    return { ...item, rank:ranks.get(i.id), stage:stage(p,i,me), group:children(p,i).length > 0,
       grants: i.author.person === me.person && me.thread === 'web:'+me.person ? grants : undefined,
       blockers:i.blockers.filter(id => ids.has(id)), blockedBy:blockers(p,i,me),
       warnings:overlaps(p,i,visible), mine:same(i.owner,me) }
@@ -191,19 +200,18 @@ export function validate(p,item,me) {
   }
   check(!item.parent || item.assignees.length <= 1, 'Choose one checklist owner')
   check(item.assignees.every(person => p.people.includes(person)), 'Unknown person')
-  const seen = new Set()
-  function visit(id) {
-    check(id !== (item.parent || item.id), 'Circular dependency')
-    if (seen.has(id)) return
-    seen.add(id)
-    const dep = get(p,id)
-    check(canRead(p,dep,me) && !dep.parent, 'Unavailable dependency')
-    for (const prereq of [dep,...children(p,dep)]) {
-      check(canRead(p,prereq,me), 'Unavailable dependency')
-      prereq.blockers.forEach(visit)
-    }
+  const seen = new Set(), path = new Set()
+  function visit(i) {
+    check(canRead(p,i,me), 'Unavailable dependency')
+    check(!path.has(i.id), 'Circular dependency')
+    if (seen.has(i.id)) return
+    seen.add(i.id)
+    path.add(i.id)
+    for (const id of [...i.blockers,...(get(p,i.parent)?.blockers ?? [])]) visit(get(p,id))
+    children(p,i).forEach(visit)
+    path.delete(i.id)
   }
-  item.blockers.forEach(visit)
+  visit(item)
 }
 
 export function access(p,me,args) {
@@ -223,6 +231,53 @@ export function access(p,me,args) {
   }
   record(p,me,allow ? 'granted access' : 'removed access',item,{person,thread})
   return {id}
+}
+
+// A person drags cards. Agents use claim, hold, handoff and finish, which ask for evidence.
+export function move(p,me,args) {
+  const {id:target,stage:to,before,reason} = z.strictObject({
+    id,stage:z.enum(stages).optional(),before:id.optional(),reason:body.optional()
+  }).parse(args)
+  const item = get(p,target)
+  check(canRead(p,item,me))
+  const now = view(p,me).items.find(i => i.id === target)
+  if (to && to !== lane(now)) {
+    check(to !== 'Blocked' || reason, 'Say what is blocking it')
+    if (now.group) {
+      check(now.stage !== 'Checklist', 'Some of its steps are private')
+      check(now.stage !== 'Done', 'Every step is done. Reopen a step instead')
+      check(to !== 'Done', 'Finish its steps first')
+      item.lane = to
+      item.stage = to === 'Blocked' ? to : 'Open'
+    } else {
+      check(!item.owner || item.owner.person === me.person, 'Claimed by '+item.owner?.person)
+      delete item.completedBy
+      clear(item, to === 'Blocked' ? to : 'Open')
+    }
+    delete item.heldBy
+    delete item.reason
+    if (to === 'Blocked') Object.assign(item,{reason,heldBy:me.person})
+    if (!now.group && ['Open','In progress','Review'].includes(to)) {
+      const reasons = blockers(p,item,me)
+      check(!reasons.length, waiting(reasons))
+    }
+    if (!now.group && to === 'In progress') run(p,me,'claim',{id:target})
+    if (!now.group && ['Review','Done'].includes(to)) item.stage = to
+    if (!now.group && to === 'Done') item.completedBy = me
+    if (item.parent) moved(p,item)
+    if (now.group || to !== 'In progress') record(p,me,'moved to '+to,item,reason && {text:reason})
+  }
+  const order = inOrder(p.items).filter(i => i !== item)
+  const next = order.findIndex(i => i.id === before)
+  order.splice(next < 0 ? order.length : next,0,item)
+  order.forEach((i,n) => i.rank = n)
+  return {id:target}
+}
+
+// Work on a step overrides where its group was dragged, unless a person blocked the group.
+function moved(p,item) {
+  const group = get(p,item.parent)
+  if (group && group.lane !== 'Blocked') delete group.lane
 }
 
 export function run(p, me, name, input) {
@@ -270,7 +325,7 @@ export function run(p, me, name, input) {
   if (name === 'edit_task') {
     check(item.author.person === me.person)
     const family = [item,...children(p,item)]
-    check(family.every(i => canRead(p,i,me) && !i.owner && !i.completedBy), 'Edit before starting work')
+    check(family.every(i => canRead(p,i,me) && (!i.owner || same(i.owner,me)) && !i.completedBy), 'Edit before starting work')
     check(!item.confidential || data.confidential !== false,'Confidentiality cannot be removed')
     if (data.confidential && !item.confidential) check(same(item.author,me) || me.thread === 'web:'+me.person)
     Object.assign(item,data)
@@ -280,23 +335,25 @@ export function run(p, me, name, input) {
     check(['Paused','Blocked'].includes(item.stage) && (item.author.person===me.person ||
       item.assignees.includes(me.person) || item.heldBy===me.person),'Only the owner or creator can resume')
     item.stage='Open'
+    delete item.lane
     delete item.reason
     delete item.heldBy
   }
   if (name === 'claim') {
-    const waiting = blockers(p,item,me)
-    check(!waiting.length, 'Blocked by '+waiting.join(', '))
+    const reasons = blockers(p,item,me)
+    check(!reasons.length, waiting(reasons))
     check(!children(p,item).length,'Claim a checklist item')
-    check(!item.owner, 'Already claimed')
+    // A person's agents can pick up what that person holds by hand.
+    check(!item.owner || item.owner.thread === 'web:'+me.person, 'Already claimed')
     check(item.stage !== 'Done', 'Already done')
     check(!item.assignees.length || item.assignees.includes(me.person),'Assigned to another member')
     item.owner = me
-    item.until = Date.now() + lease
+    item.until = until(me)
     item.stage = 'In progress'
   } else if (!['create_task','edit_task','note','resume'].includes(name)) {
     check(same(item.owner,me), 'Claim first')
     if (name === 'progress') {
-      item.until = Date.now() + lease
+      item.until = until(me)
       if (data.text) item.progress=data.text
     }
     if (name === 'hold') {
@@ -316,6 +373,7 @@ export function run(p, me, name, input) {
       clear(item, 'Done')
     }
   }
+  if (['claim','hold','handoff','finish','release'].includes(name)) moved(p,item)
   const details = name === 'edit_task' ? {changed:Object.keys(data).filter(k => k !== 'id')} : {}
   record(p, me, name, item, ['handoff','note','progress','finish','hold','resume'].includes(name) ? data : details)
   const visible = p.items.filter(i => canRead(p,i,me))
