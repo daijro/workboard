@@ -46,6 +46,7 @@ const assets = {
   'docs-icons.svg':['docs/docs-icons.svg','image/svg+xml'],
   ...Object.fromEntries(['docs.js','theme.js','docs-open.js','diagrams.js'].map(file => [file,['docs/'+file,'text/javascript']])),
   '': ['index.html','text/html'],
+  'graph.js':['graph.js','text/javascript'],
   'app.js': ['app.js','text/javascript'],
   'style.css': ['style.css','text/css'],
   'sora.woff2': ['node_modules/@fontsource/sora/files/sora-latin-600-normal.woff2','font/woff2'],
@@ -159,7 +160,7 @@ export function serve({file=':memory:',shared,vite}={}) {
         subject = payload.sub
       }
       const cookie = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
-      if (locked && !['','app.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
+      if (locked && !['','app.js','graph.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
         if (route.startsWith('docs/') && req.headers.accept?.includes('text/html'))
           return res.writeHead(302,{Location:path+'?next='+encodeURIComponent(route)}).end()
         return res.writeHead(401).end()

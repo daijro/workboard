@@ -1,3 +1,4 @@
+import { state, colors, rebuildGraph } from './graph.js'
 const $ = selector => document.querySelector(selector)
 const main = $('main'), dialog = $('dialog')
 const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -21,8 +22,6 @@ const icon = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" st
 const icons = ['M2 2h12v12H2z','M2 2h12v12H2zM5 8h6M8 5l3 3-3 3','M8 1l7 7-7 7-7-7z','M2 8l4 4 8-9']
 const points = i => i.points ? i.points+' pts' : 'Not rated'
 const owners = i => (i.assignees.length?i.assignees:i.owners || []).join(', ') || 'Unassigned'
-const state = i => i.decision ? 'Needs user' : i.stage==='Paused' ? 'Paused' : i.blockedBy.length?'Completion blocked':i.stage==='Open'?'Idle':i.stage
-const colors = {'Needs user':'#fbbf24','Completion blocked':'#f87171','In progress':'#f5f5f5',Idle:'#8a8a8a',Done:'#4ade80',Paused:'#b9a9d8',Review:'#b9a9d8'}
 const statusText = i => '<span class="state" style="color:'+colors[state(i)]+'">'+esc(state(i))+'</span>'
 const score = i => `<span class="score">${icon('M2 14v-4h2v4zM7 14V7h2v7zM12 14V3h2v11z')}${points(i)}</span>`
 let board, stream, focusId, search='', tag='', toastTimer
@@ -198,22 +197,8 @@ async function graph() {
   const {renderDiagrams} = await import('./diagrams.js')
   if (tab!=='Dependencies') return
   main.innerHTML='<h1>Dependencies</h1><p>Solid arrows show prerequisites. Dotted arrows connect checklists and repositories.</p><div class="prose" id="graph"><div class="drawing"></div></div>'
-  const safe = s => s.replace(/[^\p{L}\p{N} ._-]/gu,' ')
-  const repos = Object.keys(board.repos)
-  const lines = ['flowchart LR']
-  for (const [n,repo] of repos.entries()) {
-    lines.push(`r${n}["Repo ${safe(repo)}"]`)
-    for (const dep of board.repos[repo].needs) lines.push(`r${repos.indexOf(dep)} --> r${n}`)
-  }
-  for (const i of board.items) {
-    lines.push(`t${i.id}["${safe(i.number || String(i.id))} · ${safe(i.title)} · ${state(i)}"]`)
-    lines.push(`style t${i.id} stroke:${colors[state(i)] || '#888'},stroke-width:2px`)
-    if (i.parent) lines.push(`t${i.parent} -.-> t${i.id}`)
-    for (const id of i.blockers) lines.push(`t${id} --> t${i.id}`)
-    for (const repo of new Set(i.scope.map(path=>path.split('/')[0]))) lines.push(`r${repos.indexOf(repo)} -.-> t${i.id}`)
-  }
-  $('#graph .drawing').textContent=lines.join('\n')
-  main.insertAdjacentHTML('beforeend',all(board.items,i=>button('#'+i.id+' '+i.title+' · '+(i.blockedBy.length?'Blocked by '+i.blockedBy.join(', '):i.stage),'open',i.id,'line')))
+  $('#graph .drawing').textContent=rebuildGraph(board).mermaid
+  main.insertAdjacentHTML('beforeend',all(board.items,i=>button('#'+i.id+' '+i.title+' · '+(i.blockedBy.length?'Blocked by '+i.blockedBy.join(', '):state(i)),'open',i.id,'line')))
   await renderDiagrams()
 }
 

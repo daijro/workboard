@@ -35,6 +35,14 @@ test('Two people race through MCP while the site watches', async t => {
       return JSON.parse(result.content[0].text)
     })
   }
+  const initial=await calls[0]('rebuild_graph')
+  assert.match(initial.mermaid,/t3 --> t8/)
+  await calls[0]('edit_task',{id:8,blockers:[1]})
+  const moved=await calls[1]('rebuild_graph')
+  assert.doesNotMatch(moved.mermaid,/t3 --> t8/)
+  assert.match(moved.mermaid,/t1 --> t8/)
+  assert.deepEqual(moved.blocked.find(i=>i.id===8).blockedBy,['Add a route preview'])
+  await frame()
   const race = await Promise.allSettled(calls.map(call => call('claim',{id:1})))
   assert.equal(race.filter(r => r.status === 'fulfilled').length,1)
   const loser = race.findIndex(r => r.status === 'rejected')
@@ -188,7 +196,7 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
     assert.equal(r.status,200)
     assert.doesNotMatch(await r.text(),/zebra|123456/)
   }
-  for (const tool of ['board','docs','suggest']) {
+  for (const tool of ['board','docs','suggest','rebuild_graph']) {
     const r = await call(tool)
     assert.ok(!r.isError)
     assert.doesNotMatch(JSON.stringify(r),/zebra|123456/)
