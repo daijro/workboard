@@ -370,6 +370,7 @@ function detail(id,refresh=false) {
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
     ${author?button(i.confidential?'Make visible':'Make confidential','private',id):''}
     ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id):''}
+    ${author?button('Remove','remove-item',id,'danger'):''}
     </div>
     ${(eligible || i.mine) && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
     ${i.confidential && i.grants?`<details><summary>Who can read this</summary>
@@ -500,6 +501,7 @@ document.addEventListener('click',async event=>{
       if (confirm(open?'Everyone on this project will be able to read this, with its comments and history. Continue?':
         'Others will only see the title. Agents need access from you before they can read it, yours too. Continue?')) await action('edit_task',{id,confidential:!open})
     }
+    if (cmd==='remove-item' && confirm('Take “'+item(id).title+'”'+(item(id).group?' and its steps':'')+' off the board? Recorded decisions stay in the docs.')) await action('remove',{id})
     if (cmd==='title') await action('edit_task',{id,hideTitle:!item(id).hideTitle})
     if (cmd==='claim') await action(cmd,{id})
   } catch(e) {toast(e.message)}

@@ -71,7 +71,7 @@ Then copy the folders in [`skills/`](skills) to where your agent looks for skill
 | Talking | `note` |
 | Knowledge | `docs` `read_doc` `draft_docs` `record_decision` |
 
-Some things stay with people: answering questions, publishing docs, opening confidential work, and creating or revoking tokens.
+Some things stay with people: answering questions, publishing docs, opening confidential work, removing tasks, and creating or revoking tokens.
 
 ## Run your own
 

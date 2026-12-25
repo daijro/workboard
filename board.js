@@ -143,7 +143,24 @@ function get(p,id) {
 }
 
 function canRead(p,item,me) {
-  return item && allowed(item,me) && (!item.parent || allowed(get(p,item.parent),me))
+  return item && !item.removed && allowed(item,me) && (!item.parent || allowed(get(p,item.parent),me))
+}
+
+// A person takes an item off the board. Its place stays reserved, because IDs are positions. Decisions about it stay in the docs.
+export function remove(p,me,id) {
+  const item = get(p,id)
+  check(canRead(p,item,me) && item.author.person === me.person)
+  for (const i of [item,...children(p,item)]) {
+    check(!i.owner || i.owner.person === me.person, 'Claimed by '+i.owner?.person)
+    for (const a of p.activity) if (a.id === i.id && a.action === 'decision answered') a.title ??= i.title
+    for (const other of p.items) other.blockers = other.blockers.filter(b => b !== i.id)
+    clear(i,'Open')
+    i.removed = true
+  }
+  // The title of confidential work stays out of the log.
+  if (item.confidential) record(p,me,'removed',item)
+  else record(p,me,'removed',null,{title:item.title})
+  return {}
 }
 
 // What a reader may call an item, even one they cannot open.
@@ -152,7 +169,7 @@ function nameFor(p,item,me) {
 }
 
 function children(p,item) {
-  return p.items.filter(i => i.parent === item.id)
+  return p.items.filter(i => i.parent === item.id && !i.removed)
 }
 
 function stage(p,item,me) {
@@ -206,8 +223,9 @@ export function view(p,me) {
       blockers:i.blockers.filter(id => ids.has(id)), blockedBy:blockers(p,i,me),
       warnings:overlaps(p,i,visible), mine:same(i.owner,me) }
   })
-  const restricted = p.items.filter(i => !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => nameFor(p,i,me))
-  const activity = p.activity.filter(a => (!a.id || ids.has(a.id)) && (a.action !== 'decision' || a.id || a.actor.person === me.person) &&
+  const restricted = p.items.filter(i => !i.removed && !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => nameFor(p,i,me))
+  const kept = a => a.action.startsWith('decision') && get(p,a.id).removed && canRead(p,{...get(p,a.id),removed:false},me)
+  const activity = p.activity.filter(a => (!a.id || ids.has(a.id) || kept(a)) && (a.action !== 'decision' || a.id || a.actor.person === me.person) &&
     (!['drafted docs','discard docs'].includes(a.action) || same(a.actor,me) || me.thread === 'web:'+a.actor.person))
   for (const entry of activity) {
     if (entry.action !== 'note') continue

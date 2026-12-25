@@ -36,6 +36,10 @@ export function importSteps(p,me,args) {
     check(Boolean(step.decision) === Boolean(step.decisionFor),name+' · supply both decision and decisionFor')
     check(!['paused','blocked'].includes(step.state) || step.reason,name+' · missing reason')
     let item = numbers.get(step.number)
+    if (item?.removed) {
+      report.unchanged.push(step.number)
+      continue
+    }
     if (!item) {
       item = {id:next.items.length+1,author:me,tags:[],issues:[],assignees:[me.person],grants:[]}
       next.items.push(item)
@@ -87,8 +91,8 @@ export function importSteps(p,me,args) {
     }
     item.blockers = step.dependsOn.map(n=>{
       check(numbers.has(n),'Step '+step.number+' · missing dependency '+n)
-      return numbers.get(n).id
-    })
+      return numbers.get(n)
+    }).filter(i=>!i.removed).map(i=>i.id)
     record(next,me,'import step',item,{text:item.progress})
     next.imports[item.id]={source:JSON.stringify(step),after:next.activity.length}
   }

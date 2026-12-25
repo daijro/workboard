@@ -2,7 +2,7 @@ import { importSteps, exportSteps } from './steps.js'
 import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { access, check, move, record, run, view, expire, web } from './board.js'
+import { access, check, move, record, remove, run, view, expire, web } from './board.js'
 export { web }
 
 const label = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/)
@@ -46,6 +46,7 @@ export function rename(p,me,name) {
 
 export function human(p,me,name,args) {
   if (name === 'move') return move(p,me,args)
+  if (name === 'remove') return remove(p,me,args.id)
   if (name === 'rename') return rename(p,me,args.name)
   if (name === 'steps') return importSteps(p,me,args)
   if (name === 'markdown') return exportSteps(p,me)

@@ -106,6 +106,7 @@ node stdio.mjs claim '{"id": 4}'
 - Drag cards between columns, drag steps to reorder them, and drag a column by its title.
 - Dragging to In progress claims the card. Dragging to Blocked asks why.
 - A card with steps follows its steps, until you drag it.
+- Its creator can remove an item. Decisions about it stay in the docs.
 
 **Confidential work**
 

@@ -22,6 +22,7 @@ button:hover{background:#1f1f1f;border-color:#444}
 button:disabled{opacity:.6;cursor:default}
 .primary,form:not([data-action=note])>button{background:var(--text);border-color:var(--text);color:black;font-weight:600}
 .primary:hover,form:not([data-action=note])>button:hover{background:#d6d6d6;border-color:#d6d6d6}
+.danger{color:var(--bad);background:none}
 .link,.ref,.link:hover,.ref:hover{background:none;border:0;padding:0;height:auto;text-align:left;white-space:normal}
 .link{color:var(--quiet)}
 .link:hover{color:var(--text)}
