@@ -1,4 +1,5 @@
 // A stdio-only client needs just this file and Node. Identity stays on the HTTP server.
+// With arguments it calls one tool and prints the answer: node stdio.mjs claim '{"id":4}'. `tools` lists them all.
 import { createInterface } from 'node:readline'
 
 const { BOARD_URL, BOARD_TOKEN, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET } = process.env
@@ -12,14 +13,33 @@ if (CF_ACCESS_CLIENT_ID && CF_ACCESS_CLIENT_SECRET) {
   headers['CF-Access-Client-Id'] = CF_ACCESS_CLIENT_ID
   headers['CF-Access-Client-Secret'] = CF_ACCESS_CLIENT_SECRET
 }
-for await (const line of createInterface({input:process.stdin})) {
+async function send(line) {
+  const response = await fetch(url,{method:'POST',headers,body:line,redirect:'manual',signal:AbortSignal.timeout(30000)})
+  if (response.status >= 300 && response.status < 400 || response.headers.get('content-type')?.startsWith('text/html'))
+    throw Error('Cloudflare wants a new sign-in. Ask your person to reconnect the VPN (WARP) on this computer, then try again.')
+  if (response.status === 401) throw Error('The board does not know this token. Ask your person for a new one.')
+  if (!response.ok) throw Error('Board unavailable or access denied')
+  return response.status === 202 ? undefined : response.json()
+}
+
+const [tool,args] = process.argv.slice(2)
+if (tool) {
+  try {
+    const [method,params] = tool === 'tools' ? ['tools/list',{}] : ['tools/call',{name:tool,arguments:JSON.parse(args || '{}')}]
+    const {result,error} = await send(JSON.stringify({jsonrpc:'2.0',id:1,method,params}))
+    if (error || result.isError) throw Error(error?.message || result.content[0].text)
+    console.log(result.tools ? JSON.stringify(result.tools.map(({name,description,inputSchema}) => ({name,description,inputSchema})),null,1) : result.content[0].text)
+  } catch(e) {
+    console.error(e.message)
+    process.exitCode = 1
+  }
+} else for await (const line of createInterface({input:process.stdin})) {
   let request
   try {
     request = JSON.parse(line)
-    const response = await fetch(url,{method:'POST',headers,body:line,redirect:'error',signal:AbortSignal.timeout(30000)})
-    if (!response.ok) throw Error()
-    if (response.status !== 202) console.log(JSON.stringify(await response.json()))
-  } catch {
-    if (request?.id != null) console.log(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32000,message:'Board unavailable or access denied'}}))
+    const answer = await send(line)
+    if (answer) console.log(JSON.stringify(answer))
+  } catch(e) {
+    if (request?.id != null) console.log(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32000,message:e.message}}))
   }
 }

@@ -580,7 +580,7 @@ test('The example in the docs skill is accepted, and a broken page is named',t=>
 
 test('Behind Cloudflare nothing answers without a valid pass, agents included',async t=>{
   const path='/team/board/', issuer='https://example.cloudflareaccess.com'
-  const shared={origin:'https://board.example.org',issuer,home:path,projects:{[path]:{name:'Skyline',audience:'right',repos:{A:{needs:[]}}}}}
+  const shared={origin:'https://board.example.org',issuer,home:path,projects:{[path]:{name:'Skyline',audience:'right',agentAudience:'agents',repos:{A:{needs:[]}}}}}
   const folder=mkdtempSync('./.import-'), file=folder+'/shared.sqlite'
   const {db}=openProjects(file,shared)
   const state=JSON.parse(db.prepare('SELECT state FROM projects').get().state)
@@ -627,8 +627,24 @@ test('Behind Cloudflare nothing answers without a valid pass, agents included',a
   assert.equal((await send(path+'action',{jwt:moved,method:'POST',body:board})).status,401)
   await send(path+'login',{jwt:other,method:'POST',body:{name:'Leon'}})
   assert.equal(JSON.parse((await send(path+'action',{jwt:other,method:'POST',body:board})).text).me.person,'Leon')
-  assert.equal((await send(path+'mcp',{jwt:mine,method:'POST',body:rpc,headers:{accept:bearer.accept}})).status,401)
-  const service=await pass({sub:'',email:undefined,common_name:'agents'})
+  const device=await pass({},{aud:'agents'}), service=await pass({sub:'',email:undefined,common_name:'agents'},{aud:'agents'})
+  assert.equal((await send(path+'mcp',{jwt:device,method:'POST',body:rpc,headers:{accept:bearer.accept}})).status,401)
+  assert.equal((await send(path+'mcp',{jwt:mine,method:'POST',body:rpc,headers:bearer})).status,400)
+  for (const route of ['action','login']) assert.equal((await send(path+route,{jwt:device,method:'POST',body:{...board,name:'board'}})).status,400)
+  for (const route of ['events','docs/','app.js','']) assert.equal((await send(path+route,{jwt:device})).status,400)
   assert.match((await send(path+'mcp',{jwt:service,method:'POST',body:rpc,headers:bearer})).text,/Internal zebra/)
   assert.equal((await send(path+'action',{jwt:service,method:'POST',body:board})).status,400)
+})
+
+test('One tool can be called from a shell',async t=>{
+  const server=serve().listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const {execFile}=await import('node:child_process')
+  const call=(token,...args)=>new Promise(resolve=>execFile(process.execPath,['stdio.mjs',...args],{env:{BOARD_TOKEN:token,
+    BOARD_URL:'http://127.0.0.1:'+server.address().port+'/orchard/skyline/mcp'}},(error,out,err)=>resolve({code:error?.code||0,out,err})))
+  assert.equal(JSON.parse((await call('scout-17','claim','{"id":1}')).out).stage,'In progress')
+  assert.match((await call('atlas-42','claim','{"id":1}')).err,/Already claimed by Mira/)
+  assert.match((await call('nobody','board')).err,/does not know this token/)
+  assert.ok(JSON.parse((await call('scout-17','tools')).out).some(tool=>tool.name==='record_decision'))
 })

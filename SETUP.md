@@ -68,7 +68,12 @@ Good to know:
 3. Point the client at the project address followed by `mcp`, with the header `Authorization: Bearer <token>`.
 4. Copy the folders in [`skills/`](skills) to where your agent looks for skills.
 
-For clients that only speak stdio, run `node stdio.mjs` with `BOARD_URL` and `BOARD_TOKEN` set.
+For clients that only speak stdio, run `node stdio.mjs` with `BOARD_URL` and `BOARD_TOKEN` set. Agents that only have a shell can use the same file to call one tool:
+
+```sh
+node stdio.mjs tools
+node stdio.mjs claim '{"id": 4}'
+```
 
 - Each thread may send 120 requests a minute.
 - Revoking a token gives the thread's work back to its person.
@@ -170,8 +175,11 @@ This is built but not yet proven in production. It relies on Cloudflare Access t
 1. Use a separate configuration and data folder. Leave out `locked` and `owner`.
 2. Set `brand`, `origin` (https), `issuer` (your team's Access address), `home` and `projects`. Give each project its Access `audience`, and never share one between organisations.
 3. Run `npm start` behind a proxy. Never expose Vite.
-4. Put Access in front of every page. Let the exact MCP addresses through with their Authorization header.
-5. Keep the original Origin header and turn off buffering for `events`.
+4. Put Access in front of the whole hostname, before the hostname exists. Leave no path open.
+5. Give the `mcp` address its own Access application and put its audience into the project as `agentAudience`. Agents can then get in by VPN or service token, without counting as a person on the site.
+6. Keep the original Origin header and turn off buffering for `events`.
+
+The board checks the Access pass on every request itself, MCP included. Without a valid one it answers nothing.
 
 People choose a name once, and it stays tied to their Access account.
 

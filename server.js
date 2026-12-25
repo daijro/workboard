@@ -164,7 +164,8 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
       // Cloudflare checks this too. The board refuses anything without a valid pass, so a mistake there opens nothing.
       if (keys) {
         const {payload} = await jwtVerify(req.headers['cf-access-jwt-assertion'],keys,{
-          audience:projects[path].audience,issuer:shared.issuer,algorithms:['RS256'],requiredClaims:['exp']
+          // A pass for the agents' address must never count as a person on the site.
+          audience:route === 'mcp' && projects[path].agentAudience || projects[path].audience,issuer:shared.issuer,algorithms:['RS256'],requiredClaims:['exp']
         })
         expires = payload.exp * 1000
         check(route === 'mcp' || (payload.sub && payload.email))
