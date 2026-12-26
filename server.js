@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
-import { tools, check, record, Refused, expire, run, view } from './board.js'
+import { tools, check, record, Refused, expire, run, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 import { compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
@@ -264,6 +264,10 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       const dispatch = (name,args) => transact(path,p => {
         const me = identity(p)
         check(me && (!expires || expires > Date.now()))
+        const result = perform(p,me,name,args)
+        return isMcp && name !== 'inbox' ? withNews(p,me,result) : result
+      })
+      const perform = (p,me,name,args) => {
         if (['read_doc','edit_doc'].includes(name)) {
           const parsed = z.strictObject(tools[name][1]).safeParse(args)
           check(parsed.success,'Check required fields and lengths')
@@ -289,7 +293,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         const result = human(p,me,name,args)
         if (name === 'board') webView(result)
         return result
-      })
+      }
       if (req.method === 'GET' && route.startsWith('docs/')) {
         const {items,activity} = dispatch('board',{})
         const decisions = activity.filter(a => ['decision','decision answered'].includes(a.action))

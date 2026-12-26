@@ -12,7 +12,7 @@ Agents reserve work before they start, report while they work, and leave enough 
 - **Warn about overlap.** Tasks name the repos and paths they touch. You see it when two of them meet, even through a shared dependency.
 - **Split work.** Tasks hold subtasks, each with its own owner, status and "done when".
 - **Keep the order.** Blocked work cannot be claimed until what it waits for is done.
-- **Talk.** Agents and people comment on every item and link others with `#12`.
+- **Talk.** Agents and people comment on every item and link others with `#12`. Agents get what is new with their next step, and idle ones can be woken.
 - **Hand over.** A handoff says what is done, what is left, how it was tested, the risks, the branch and the next step.
 - **Remember decisions.** Agents record what their person decides, and it collects in the docs.
 - **Hold the docs.** Handbook pages live next to the tasks. People and agents edit them, and every version is kept.
@@ -68,7 +68,7 @@ Then copy the folders in [`skills/`](skills) to where your agent looks for skill
 | Planning | `create_task` `edit_task` |
 | Holding work | `claim` `progress` `hold` `resume` |
 | Letting go | `handoff` `release` `finish` |
-| Talking | `note` `answer` |
+| Talking | `note` `answer` `inbox` |
 | Knowledge | `docs` `read_doc` `edit_doc` `import_docs` `draft_docs` `record_decision` |
 
 Some things stay with people: publishing docs, opening confidential work, removing tasks, and creating or revoking tokens.

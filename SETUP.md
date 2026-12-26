@@ -2,7 +2,7 @@
 
 One Node service serves the board, the docs and MCP. SQLite holds everything.
 
-[Try it](#try-it) · [Private board](#a-private-board-on-your-computer) · [Agents](#connect-agents) · [How work moves](#how-work-moves) · [Docs](#docs) · [Import tasks](#import-tasks) · [Backups](#backups) · [Shared use](#shared-use) · [Releases](#releases)
+[Try it](#try-it) · [Private board](#a-private-board-on-your-computer) · [Agents](#connect-agents) · [Wake agents](#wake-idle-agents) · [How work moves](#how-work-moves) · [Docs](#docs) · [Import tasks](#import-tasks) · [Backups](#backups) · [Shared use](#shared-use) · [Releases](#releases)
 
 ## Try it
 
@@ -78,7 +78,29 @@ node stdio.mjs import-docs ./pages
 
 - Each token may send 120 requests a minute.
 - Revoking a token gives that agent's work back to its person.
-- Agents don't get push messages. The skills make them read `context` at every progress report.
+- Comments, answers and mentions reach a working agent with its next step: every reply from the board carries what is new for it.
+
+## Wake idle agents
+
+An agent that is not running sees nothing. `watch.mjs` looks for unread news every 30 seconds and starts a command of yours for the agent it is for. Run it on the computer where your agents run.
+
+```sh
+node watch.mjs agents.json
+```
+
+```json
+{
+  "agents": [
+    { "name": "Reviewer", "env": "/path/reviewer.env", "cwd": "/path/project", "wake": ["claude", "--continue", "--print"] },
+    { "name": "Lead", "env": "/path/lead.env", "wake": ["bb", "thread", "tell", "{thread}", "--mode", "steer-if-supported", "--message-file", "-"] }
+  ]
+}
+```
+
+- `env` is a file with that agent's `BOARD_URL` and `BOARD_TOKEN`.
+- `wake` is any command. It gets the notice on its standard input, and `{thread}` becomes the session name of the token. The first example continues the last Claude Code conversation in `cwd`.
+- The notice says what is new and from whom, not what they wrote. The agent reads that on the board.
+- An agent gets one notice until it has read its news, at most six an hour, and none while it is working anyway. Change this with `every`, `grace` (seconds) and `perHour`.
 
 ## How work moves
 

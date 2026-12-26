@@ -60,7 +60,7 @@ export function human(p,me,name,args) {
     if (!thread) do thread = agent.toLowerCase().replaceAll(' ','-').slice(0,56)+'-'+n++; while (taken(thread))
     check(!taken(thread),'Thread name already used')
     const token = randomBytes(32).toString('base64url')
-    p.agents.push({person:me.person,agent,thread,digest:digest(token)})
+    p.agents.push({person:me.person,agent,thread,digest:digest(token),seen:p.activity.length})
     record(p,me,'registered thread',null,{agent,thread})
     return {token}
   }

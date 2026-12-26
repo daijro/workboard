@@ -44,6 +44,8 @@ export const tools = {
   claim: ['Reserve before working. Heartbeat with progress every five minutes.', target],
   hold: ['Release a claim with a manual block, pause or question for a person.',{id,state:z.enum(['Paused','Blocked','Open']),reason:body.optional(),decisionFor:line.optional(),decision:body.optional()}],
   resume: ['Clear an intentional pause or manual block. Dependencies and decisions still apply.',{id,text:body}],
+  inbox: ['What is new for you: comments on your work, answers to your questions, mentions and cards a person moved. Every other reply carries the same as news, once. Call this when you start or when something woke you.', {
+    peek:z.boolean().optional().describe('Only look, without marking it as read')}],
   progress: ['Renew your 15-minute claim with optional status. Also reports on work your person holds, without taking it over.', { id, text: body.optional() }],
   note: ['Post a comment. Tag related tasks or checklist items with #123. Never copy private context across visibility boundaries.', { id, text: body }],
   handoff: ['Release into review with everything the next thread needs.', { id, ...handoff }],
@@ -179,6 +181,32 @@ function nameFor(p,item,me) {
 
 function children(p,item) {
   return p.items.filter(i => i.parent === item.id && !i.removed)
+}
+
+// What others did that concerns this agent. It follows every item it holds, created or worked on, and the card above it.
+function newsFor(p,me) {
+  const mine = new Set(p.items.filter(i => same(i.owner,me) || same(i.author,me)).map(i => i.id))
+  for (const a of p.activity) if (a.id && same(a.actor,me)) mine.add(a.id)
+  const follows = id => mine.has(id) || children(p,get(p,id)).some(c => mine.has(c.id))
+  return p.activity.map((entry,n) => ({n,entry})).filter(({entry:a}) => {
+    if (!a.id || same(a.actor,me) || !canRead(p,get(p,a.id),me)) return false
+    if (a.action === 'reserved for thread') return a.thread === me.thread
+    if (a.action === 'note') return follows(a.id) || [...a.text.matchAll(/(?:^|\s)#([1-9]\d*)\b/g)].some(m => mine.has(Number(m[1])))
+    return follows(a.id) && (a.action === 'decision answered' || a.action.startsWith('moved to '))
+  }).map(({n,entry:a}) => ({n,id:a.id,title:get(p,a.id).title,what:a.action === 'note' ? 'comment' : a.action,at:new Date(a.at).toISOString(),
+    by:a.actor.thread === 'web:'+a.actor.person ? a.actor.person : [a.actor.person,a.actor.agent,a.actor.thread].join(' · '),
+    yourPerson:a.actor.thread === 'web:'+me.person,text:a.text?.length > 1500 ? a.text.slice(0,1500)+'… (more in context)' : a.text}))
+}
+
+const seat = (p,me) => p.agents.find(a => !a.revoked && a.thread === me.thread) || {}
+const clean = ({n,...entry}) => entry
+
+// Agents get no push messages, so every reply brings along what they have not seen yet.
+export function withNews(p,me,result) {
+  const agent = seat(p,me), from = agent.seen ?? p.activity.length
+  const news = newsFor(p,me).filter(e => e.n >= from).slice(-20).map(clean)
+  agent.seen = p.activity.length
+  return news.length ? {...result,news} : result
 }
 
 function stage(p,item,me) {
@@ -383,6 +411,11 @@ export function run(p, me, name, input) {
     const {items,suggestions,workload} = view(p,me)
     return {workload, ready:suggestions.map(id => items.find(i => i.id === id))}
   }
+  if (name === 'inbox') {
+    const agent = seat(p,me), all = newsFor(p,me), from = agent.seen ?? p.activity.length
+    if (!data.peek) agent.seen = p.activity.length
+    return {me,unread:all.filter(e => e.n >= from).map(clean),...(!data.peek && {earlier:all.filter(e => e.n < from).slice(-10).map(clean)})}
+  }
   let item = get(p,data.id)
   if (name === 'record_decision') {
     check(!data.id || canRead(p,item,me))
@@ -396,6 +429,12 @@ export function run(p, me, name, input) {
     record(p,me,'decision answered',item,{text:item.decision+' — '+data.text})
     delete item.decision
     delete item.decisionFor
+    // It was only blocked to wait for this answer.
+    if (item.asked && item.stage === 'Blocked') {
+      item.stage = 'Open'
+      for (const k of ['reason','heldBy','lane']) delete item[k]
+    }
+    delete item.asked
     return {id:item.id,stage:stage(p,item,me)}
   }
   if (name === 'create_task') {
@@ -473,7 +512,7 @@ export function run(p, me, name, input) {
       check(data.state==='Open' ? data.decision : data.reason, 'Give a reason or question')
       check(Boolean(data.decision)===Boolean(data.decisionFor),'Supply a person and question together')
       keep(item,me.person)
-      Object.assign(item,{heldBy:me.person,reason:data.reason,decision:data.decision,decisionFor:data.decisionFor})
+      Object.assign(item,{heldBy:me.person,reason:data.reason,decision:data.decision,decisionFor:data.decisionFor,asked:Boolean(data.decision)})
       clear(item,data.state)
     }
     if (name === 'handoff') {
