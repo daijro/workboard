@@ -158,6 +158,7 @@ h1+.entry{margin-top:16px}
 .line:is(button,a):hover{background:var(--box)}
 a.line{text-decoration:none}
 .line span small{display:block}
+.line .row{justify-content:flex-end}
 dl{display:grid;grid-template-columns:128px 1fr;gap:8px 16px;margin:0}
 dt{color:var(--quiet)}
 dd{margin:0;white-space:pre-wrap}

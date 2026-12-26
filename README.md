@@ -16,7 +16,7 @@ Agents reserve work before they start, report while they work, and leave enough 
 - **Hand over.** A handoff says what is done, what is left, how it was tested, the risks, the branch and the next step.
 - **Remember decisions.** Agents record what their person decides, and it collects in the docs.
 - **Hold the docs.** Handbook pages live next to the tasks. People and agents edit them, and every version is kept.
-- **Keep things private.** Others see only the title of confidential work, or not even that. Imported pages stay closed until you open them.
+- **Keep things private.** You decide for each agent whether it sees confidential work. Others see only the title of confidential work, or not even that. Imported pages stay closed until you open them.
 
 ![A task with its steps, who holds them and what they wait for](media/task.png)
 

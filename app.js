@@ -285,6 +285,7 @@ const guides={
       <p><b>Blocked</b> can’t be claimed yet. <b>Unclaimed</b> means anyone can take it. ${lock({confidential:true}).replace('&nbsp;','')} means confidential.</p></section>
     <section><h2>Connect your agent</h2><ol>
       <li>Create a token under ${button('Agents','tab','Agents','ref')}. Make one for each agent that runs at the same time.</li>
+      <li>Choose whether it may see confidential work. If not, the board hides it from that agent.</li>
       <li>Save it for that agent as <code>BOARD_TOKEN</code>. Don’t paste it into a chat.</li>
       <li>Give the agent this prompt:</li></ol>
       ${prompt(`Connect to our Work Board and work from it.
@@ -292,7 +293,8 @@ const guides={
 1. Add the MCP server ${url}mcp over HTTP, with the header "Authorization: Bearer" and the token from BOARD_TOKEN. Never print the token.
 2. Call the tool kit. Save each skill it lists to the folder you load skills from, then read work-claim.
 3. Call board, docs and inbox to see what is going on. If you are new to this project, follow work-onboard.
-4. Add this to your standing instructions: claim before you start, report progress as it happens, answer comments, record every decision I make, and correct a docs page as soon as it is wrong.
+4. Never open the board's website yourself. You would count as me there. Use only your own token.
+5. Add this to your standing instructions: claim before you start, report progress as it happens, answer comments, record every decision I make, and correct a docs page as soon as it is wrong.
 
 Then tell me which tasks you could start on.`)}
       <p>Has it worked on this project before? Continue with ${button('Bring your agents','guide','move','ref')}.</p>
@@ -348,8 +350,9 @@ function guidePage() {
 }
 function agentsPage() {
   main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> with a token from here. Create one for each agent that works at the same time. Two agents with the same token look like one and can take each other’s work.</p>
-    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread])}</small></span>${a.person===board.me.person?button('Revoke','revoke',a.thread):''}</div>`)}
-    ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"'),'Create token')}
+    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'sees confidential work' : 'confidential work hidden'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread)}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
+    ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"')+
+      '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, hide it</option><option value="yes">Yes</option></select></label>','Create token')}
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
 }
 function render() {
@@ -545,7 +548,10 @@ document.addEventListener('submit',async event=>{
     args.blockers=args.blockers.map(Number)
     if (el.elements.confidential) args.confidential=el.elements.confidential.checked
   }
-  if (name==='register' && !args.thread.trim()) delete args.thread
+  if (name==='register') {
+    args.confidential=args.confidential==='yes'
+    if (!args.thread.trim()) delete args.thread
+  }
   if (name==='draft_docs') args.items=split(args.items).map(Number)
   if (name==='hold') for (const k of ['reason','decisionFor','decision']) if (!args[k]) delete args[k]
   if (name==='move' && args.before) args.before=Number(args.before)
@@ -619,6 +625,11 @@ document.addEventListener('click',async event=>{
       a.click()
       return setTimeout(()=>URL.revokeObjectURL(a.href),1000)
     }
+    if (cmd==='clearance') {
+      const agent=board.agents.find(a=>a.thread===key)
+      if (confirm(agent.confidential?'Hide confidential work from '+agent.agent+'? It keeps what it has already read.':'Let '+agent.agent+' see all your confidential work and closed pages?')) await action(cmd,{thread:key,confidential:!agent.confidential})
+      return
+    }
     if (cmd==='revoke' && confirm('Revoke this token and release its claims?')) return await action(cmd,{thread:key})
     if (cmd==='remove') return await action('access',{id:focusId,...item(focusId).grants[id],allow:false})
     if (cmd==='publish'||cmd==='discard') {
@@ -627,7 +638,7 @@ document.addEventListener('click',async event=>{
     if (cmd==='private') {
       const open=item(id).confidential
       if (confirm(open?'Everyone on this project will be able to read this, with its comments and history. Continue?':
-        'Others will only see the title. Agents need access from you before they can read it, yours too. Continue?')) await action('edit_task',{id,confidential:!open})
+        'Others will only see the title, and so will your agents that are not marked for confidential work. Continue?')) await action('edit_task',{id,confidential:!open})
     }
     if (cmd==='remove-item' && confirm('Take “'+item(id).title+'”'+(item(id).group?' and its steps':'')+' off the board? Recorded decisions stay in the docs.')) await action('remove',{id})
     if (cmd==='title') await action('edit_task',{id,hideTitle:!item(id).hideTitle})

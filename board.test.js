@@ -69,7 +69,7 @@ const other = {...atlas,thread:'another'}
 const work = {title:'Public topic',context:'Internal zebra start',doneWhen:'Internal zebra criteria',points:7,scope:['C/zebra'],tags:['zebra']}
 test('Title only through reads, derived data, mutations, grants and revocation', () => {
   const p = example()
-  p.agents = demoAgents
+  p.agents = [...structuredClone(demoAgents),{...other,confidential:true}]
   const {id} = run(p,scout,'create_task',{...work,confidential:true,assignees:['Mira']})
   const before = view(p,atlas)
   assert.deepEqual(before.restricted,['Public topic'])
@@ -293,6 +293,7 @@ test('Repeatable scoped import, stable nested links, search and rollback', async
 
 test('Comment backlinks require access to both sides and disappear after revocation',()=>{
   const p=example()
+  p.agents.find(a=>a.thread===atlas.thread).confidential=true
   const {id}=run(p,scout,'create_task',{...work,confidential:true})
   run(p,scout,'note',{id,text:'Coordinate with #5 and #1'})
   run(p,atlas,'note',{id:5,text:'Reply on #'+id})
@@ -355,7 +356,7 @@ test('Owner preview rejects unauthenticated data requests, hostile origins and h
   const auth={cookie:cookie.split(';')[0]}
   assert.equal((await post('action',request,auth)).status,200)
   assert.equal((await post('mcp',{},auth)).status,401)
-  const issued=await (await post('action',{name:'register',args:{agent:'Pilot',thread:'pilot-4'}},auth)).json()
+  const issued=await (await post('action',{name:'register',args:{agent:'Pilot',thread:'pilot-4',confidential:false}},auth)).json()
   const headers={authorization:'Bearer '+issued.token,accept:'application/json, text/event-stream'}
   const rpc={jsonrpc:'2.0',id:1,method:'tools/list'}
   assert.equal((await post('mcp',rpc,headers)).status,200)
@@ -525,6 +526,7 @@ test('Imported pages stay closed until their owner opens them',async t=>{
     t.after(()=>client.close())
     return client
   }
+  await act('clearance',{thread:'scout-17',confidential:true})
   const agents=[await agent('scout-17'),await agent('atlas-42')]
   const reads=async(client,allowed)=>{
     assert.equal(/zebra/i.test(JSON.stringify(await client.callTool({name:'docs',arguments:{}}))),allowed)
@@ -588,7 +590,7 @@ test('Behind Cloudflare nothing answers without a valid pass, agents included',a
   state.people=['Mira']
   state.members=[{person:'Mira',email:'mira@example.org'}]
   human(state,mira,'move',{id:run(state,mira,'create_task',{...work,scope:['A/zebra']}).id,stage:'In progress'})
-  const {token}=human(state,mira,'register',{agent:'Scout',thread:'one'})
+  const {token}=human(state,mira,'register',{agent:'Scout',thread:'one',confidential:true})
   db.prepare('UPDATE projects SET state=?').run(JSON.stringify(state))
   db.close()
   const {publicKey,privateKey}=await generateKeyPair('RS256'), stranger=(await generateKeyPair('RS256')).privateKey
@@ -599,7 +601,7 @@ test('Behind Cloudflare nothing answers without a valid pass, agents included',a
   await new Promise(resolve=>server.once('listening',resolve))
   t.after(()=>{server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
   const send=(route,{jwt,method='GET',body,headers={},host='board.example.org'}={})=>new Promise((resolve,reject)=>{
-    const req=rawRequest({port:server.address().port,host:'127.0.0.1',path:route,method,headers:{host,...(jwt&&{'cf-access-jwt-assertion':jwt}),...(body&&{'content-type':'application/json'}),...headers}},res=>{
+    const req=rawRequest({port:server.address().port,host:'127.0.0.1',path:route,method,headers:{host,...(route.endsWith('mcp')?{}:{'sec-fetch-site':'same-origin'}),...(jwt&&{'cf-access-jwt-assertion':jwt}),...(body&&{'content-type':'application/json'}),...headers}},res=>{
       let text=''
       res.on('data',d=>{text+=d;if(route.endsWith('events'))req.destroy()}).on('close',()=>resolve({status:res.statusCode,text,location:res.headers.location})).on('error',()=>{})
     }).on('error',e=>e.code==='ECONNRESET'||reject(e))
@@ -622,6 +624,9 @@ test('Behind Cloudflare nothing answers without a valid pass, agents included',a
   assert.equal((await send(path,{jwt:mine,host:'elsewhere.example.org'})).status,400)
   assert.equal((await send(path+'action',{jwt:mine,method:'POST',body:board,headers:{origin:'https://evil.example.org'}})).status,400)
   assert.equal((await send(path+'action',{jwt:other,method:'POST',body:board,headers:{cookie:'member=Mira'}})).status,401)
+  for (const [route,method,body] of [['action','POST',board],['','GET'],['events','GET'],['docs/','GET']]) assert.match((await send(path+route,{jwt:mine,method,body,headers:{'sec-fetch-site':''}})).text,/for people/)
+  assert.equal((await send(path+'action',{jwt:mine,method:'POST',body:board,headers:{'sec-fetch-site':'cross-site'}})).status,400)
+  assert.equal((await send(path,{jwt:mine,headers:{'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate'}})).status,200)
   assert.equal((await send(path+'login',{jwt:other,method:'POST',body:{name:'Mira'}})).status,400)
   assert.equal(JSON.parse((await send(path+'action',{jwt:mine,method:'POST',body:board})).text).items[0].mine,true)
   const moved=await pass({sub:'sub-late'})
@@ -717,6 +722,7 @@ test('Handbook pages can be edited by their person and their agents, and no vers
     t.after(()=>client.close())
     return async(name,args)=>{const r=await client.callTool({name,arguments:args}),text=r.content[0].text;return r.isError?text:JSON.parse(text)}
   }
+  await act('clearance',{thread:'scout-17',confidential:true})
   const scoutCall=await agent('scout-17'), atlasCall=await agent('atlas-42')
   assert.doesNotMatch(await get('docs/guide/map'),/Earlier versions/)
   assert.equal((await scoutCall('edit_doc',{route,old:'Old zebra text',new:'Fresh giraffe text $&',note:'Zebras left'})).version,2)
@@ -813,7 +819,7 @@ test('On a tailnet people are known by their device, agents by their token, and 
   await new Promise(resolve=>server.once('listening',resolve))
   t.after(()=>{server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
   const send=(route,{from,body,headers={},host='board.example.org'}={})=>new Promise((resolve,reject)=>{
-    const req=rawRequest({port:server.address().port,host:'127.0.0.1',path:route,method:body?'POST':'GET',headers:{host,...(from&&{'x-forwarded-for':from}),...(body&&{'content-type':'application/json'}),...headers}},res=>{
+    const req=rawRequest({port:server.address().port,host:'127.0.0.1',path:route,method:body?'POST':'GET',headers:{host,...(route.endsWith('mcp')?{}:{'sec-fetch-site':'same-origin'}),...(from&&{'x-forwarded-for':from}),...(body&&{'content-type':'application/json'}),...headers}},res=>{
       let text=''
       res.on('data',d=>text+=d).on('end',()=>resolve({status:res.statusCode,text,cookie:res.headers['set-cookie']}))
     }).on('error',reject)
@@ -830,7 +836,7 @@ test('On a tailnet people are known by their device, agents by their token, and 
   assert.match((await send(path+'login',{from:'100.64.0.2',body:{name:'Mira'}})).text,/Unavailable/)
   assert.equal((await act('100.64.0.2','board',{},{cookie:'member=Mira'})).me.person,'Leon')
   assert.equal((await act('100.64.0.1','board')).access,'tailscale')
-  const {token}=await act('100.64.0.2','register',{agent:'Atlas',thread:'one'})
+  const {token}=await act('100.64.0.2','register',{agent:'Atlas',thread:'one',confidential:false})
   const tool=async(name,args,bearer=token)=>{
     const r=await send(path+'mcp',{body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},headers:{authorization:'Bearer '+bearer,accept:'application/json, text/event-stream'}})
     if (r.status!==200) return r.status
@@ -914,22 +920,22 @@ test('A backup is a complete copy, and only the last 14 stay',t=>{
 
 test('A token needs only a name, and two agents never become one',()=>{
   const p=example()
-  const threads=['Claude','Claude','Code Reviewer'].map(agent=>{human(p,mira,'register',{agent});return p.agents.at(-1).thread})
+  const threads=['Claude','Claude','Code Reviewer'].map(agent=>{human(p,mira,'register',{agent,confidential:false});return p.agents.at(-1).thread})
   assert.deepEqual(threads,['claude-1','claude-2','code-reviewer-1'])
   const [first,second]=p.agents.slice(-3).map(({person,agent,thread})=>({person,agent,thread}))
   run(p,first,'claim',{id:1})
   assert.throws(()=>run(p,second,'claim',{id:1}),/Already claimed/)
   human(p,mira,'revoke',{thread:'claude-2'})
-  human(p,mira,'register',{agent:'Claude'})
+  human(p,mira,'register',{agent:'Claude',confidential:false})
   assert.equal(p.agents.at(-1).thread,'claude-3')
-  assert.throws(()=>human(p,mira,'register',{agent:'<b>'}),/letters/)
-  human(p,mira,'register',{agent:'Akin',thread:'own-id'})
-  assert.throws(()=>human(p,mira,'register',{agent:'Akin',thread:'own-id'}),/already used/)
+  assert.throws(()=>human(p,mira,'register',{agent:'<b>',confidential:false}),/letters/)
+  human(p,mira,'register',{agent:'Akin',thread:'own-id',confidential:false})
+  assert.throws(()=>human(p,mira,'register',{agent:'Akin',thread:'own-id',confidential:false}),/already used/)
 })
 
 test('An agent is told once about what concerns it, and never about what it may not see',()=>{
   const p=example(), leon={person:'Leon',agent:'Web',thread:'web:Leon'}, helper={person:'Mira',agent:'Helper',thread:'helper-1'}
-  human(p,mira,'register',{agent:'Helper'})
+  human(p,mira,'register',{agent:'Helper',confidential:false})
   const step=(me,name,args)=>withNews(p,me,run(p,me,name,args)), look=me=>run(p,me,'inbox',{peek:true}).unread.map(e=>[e.id,e.what,e.by,e.text])
   step(helper,'claim',{id:1})
   step(atlas,'suggest',{})
@@ -963,7 +969,7 @@ test('An agent is told once about what concerns it, and never about what it may 
   human(p,mira,'note',{id:4,text:'For everyone on this card'})
   assert.deepEqual(look(atlas),[[4,'comment','Mira','For everyone on this card']])
   assert.doesNotMatch(JSON.stringify(view(p,mira)),/"seen"/)
-  human(p,mira,'register',{agent:'New'})
+  human(p,mira,'register',{agent:'New',confidential:false})
   assert.deepEqual(look({person:'Mira',agent:'New',thread:'new-1'}),[])
 })
 test('The watcher wakes an agent once per batch, without passing on what others wrote',async t=>{
@@ -1014,4 +1020,51 @@ test('The board hands out its skills and scripts, and nothing else, and the guid
     assert.equal(await call(file),'Not in the kit')
     assert.notEqual((await fetch(url+'kit/'+file,{headers:{cookie:'member=Mira'}})).status,200)
   }
+})
+
+test('An agent sees confidential work only if its person marked it for that',async t=>{
+  const p=example(), at=thread=>({person:'Mira',agent:'A',thread}), json=me=>JSON.stringify(view(p,me))
+  assert.throws(()=>human(p,mira,'register',{agent:'A',thread:'open'}),/may see confidential/)
+  human(p,mira,'register',{agent:'A',thread:'open',confidential:false})
+  human(p,mira,'register',{agent:'A',thread:'secret',confidential:true})
+  const open=at('open'), secret=at('secret'), {id}=human(p,mira,'create_task',{...work,confidential:true})
+  human(p,mira,'note',{id,text:'zebra note'})
+  run(p,secret,'record_decision',{title:'Zebra rule',text:'x'})
+  assert.match(json(secret),/zebra note.*Zebra rule/s)
+  assert.equal(view(p,secret).seesConfidential,true)
+  assert.doesNotMatch(json(open),/zebra/i)
+  assert.deepEqual(view(p,open).restricted,['Public topic'])
+  assert.equal(run(p,open,'inbox',{}).seesConfidential,false)
+  for (const [name,args] of [['context',{}],['claim',{}],['note',{text:'x'}],['record_decision',{title:'x',text:'y'}],['edit_task',{confidential:false}]])
+    assert.throws(()=>run(p,open,name,{id,...args}),/Mira has not marked you/,name)
+  assert.throws(()=>run(p,atlas,'context',{id}),{message:'Unavailable'})
+  assert.throws(()=>run(p,open,'context',{id:99}),{message:'Unavailable'})
+  human(p,mira,'edit_task',{id,hideTitle:true})
+  assert.doesNotMatch(json(open),/Public topic/)
+  run(p,secret,'claim',{id})
+  assert.throws(()=>human(p,{person:'Leon',agent:'Web',thread:'web:Leon'},'clearance',{thread:'secret',confidential:false}),/Unavailable/)
+  assert.throws(()=>run(p,open,'clearance',{thread:'open',confidential:true}))
+  human(p,mira,'clearance',{thread:'secret',confidential:false})
+  assert.equal(p.items[id-1].owner.thread,'web:Mira')
+  assert.doesNotMatch(JSON.stringify(view(p,secret).items),/zebra/i)
+  human(p,mira,'clearance',{thread:'open',confidential:true})
+  assert.match(json(open),/zebra note/)
+  const folder=mkdtempSync('./.import-'), file=folder+'/project.sqlite', path='/orchard/skyline/', server=serve({file}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  const db=new DatabaseSync(file)
+  t.after(()=>{db.close();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  mkdirSync(folder+'/pages')
+  writeFileSync(folder+'/pages/index.md','---\nlabel: Start\norder: 1\n---\n# Start\n\nZebra')
+  importDocs(db,path,folder+'/pages',mira)
+  const url='http://127.0.0.1:'+server.address().port+path, act=(name,args)=>fetch(url+'action',{method:'POST',headers:{cookie:'member=Mira','Content-Type':'application/json'},body:JSON.stringify({name,args})})
+  const client=new Client({name:'x',version:'1'})
+  await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer scout-17'}}}))
+  t.after(()=>client.close())
+  const reads=async()=>!(await client.callTool({name:'read_doc',arguments:{route:path+'docs/'}})).isError
+  assert.equal(await reads(),false)
+  await act('clearance',{thread:'scout-17',confidential:true})
+  assert.equal(await reads(),true)
+  await act('clearance',{thread:'scout-17',confidential:false})
+  await act('page',{route:path+'docs/',open:true})
+  assert.equal(await reads(),true)
 })

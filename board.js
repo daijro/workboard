@@ -54,7 +54,7 @@ export const tools = {
   finish: ['Complete a claim after checking doneWhen.', { id, tested: body }],
   record_decision: ['Record every decision your person makes, as soon as they make it, in chat or anywhere else. It appears under History in the docs. Never record your own choices.', {
     title:line.describe('The decision in one line'), text:body.describe('What was decided, in their words where possible, why, and what it replaces'),
-    id:id.optional().describe('The item it belongs to. Whoever can read that item can read the decision. Without one, only your person and their agents can.')}],
+    id:id.optional().describe('The item it belongs to. Whoever can read that item can read the decision. Without one, only your person and their agents for confidential work can.')}],
   answer: ['Close a question on the board with the answer your person gave you, in chat for example. Their words, never your own judgement. It is recorded as their decision, so record_decision is not needed as well.', {id,text:body}],
   release: ['Open this to everyone. Only for work that someone outside your team can pick up without asking you.', {id,text:body.describe('Where it stands, where the work is, how to check it and the first step')}]
 }
@@ -145,10 +145,19 @@ function same(a,b) {
   return a?.person === b.person && a.thread === b.thread
 }
 
-function allowed(item, me) {
-  return !item.confidential || same(item.author,me) ||
-    (item.author.person === me.person && me.thread === 'web:'+me.person) ||
-    item.grants.some(g => g.person === me.person && (!g.thread || same(g,me)))
+// A person sees their own confidential work. Their agents only do if the person marked them for it.
+export const cleared = (p,me) => byHand(me) || p.agents.some(a => !a.revoked && a.confidential === true && same(a,me))
+
+function allowed(p, item, me) {
+  return !item.confidential || same(item.author,me) || item.grants.some(g => same(g,me)) ||
+    (cleared(p,me) && (item.author.person === me.person || item.grants.some(g => g.person === me.person && !g.thread)))
+}
+
+// Tells an agent that something is confidential only if its own person could show it.
+function mayOpen(p, item, me) {
+  check(canRead(p,item,me) || byHand(me) || !canRead(p,item,web(me.person)),
+    'This is confidential, and '+me.person+' has not marked you for confidential work. Work on something else, or ask them to use an agent that is')
+  check(canRead(p,item,me))
 }
 
 function get(p,id) {
@@ -156,7 +165,18 @@ function get(p,id) {
 }
 
 function canRead(p,item,me) {
-  return item && !item.removed && allowed(item,me) && (!item.parent || allowed(get(p,item.parent),me))
+  return item && !item.removed && allowed(p,item,me) && (!item.parent || allowed(p,get(p,item.parent),me))
+}
+
+// The person decides which of their agents may see confidential work. Taking it away also takes such work away.
+export function markAgent(p,me,args) {
+  const {thread,confidential} = z.strictObject({thread:line,confidential:z.boolean()}).parse(args)
+  const agent = p.agents.find(a => !a.revoked && a.person === me.person && a.thread === thread)
+  check(agent)
+  agent.confidential = confidential
+  if (!confidential) for (const i of p.items) if (i.owner?.thread === thread) releaseUnreadable(p,me,i)
+  record(p,me,confidential ? 'marked for confidential work' : 'unmarked for confidential work',null,{thread})
+  return {}
 }
 
 // A person takes an item off the board. Its place stays reserved, because IDs are positions. Decisions about it stay in the docs.
@@ -264,7 +284,7 @@ export function view(p,me) {
   })
   const restricted = p.items.filter(i => !i.removed && !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => nameFor(p,i,me))
   const kept = a => a.action.startsWith('decision') && get(p,a.id).removed && canRead(p,{...get(p,a.id),removed:false},me)
-  const activity = p.activity.filter(a => (!a.id || ids.has(a.id) || kept(a)) && (a.action !== 'decision' || a.id || a.actor.person === me.person) &&
+  const activity = p.activity.filter(a => (!a.id || ids.has(a.id) || kept(a)) && (a.action !== 'decision' || a.id || same(a.actor,me) || (a.actor.person === me.person && cleared(p,me))) &&
     (!['drafted docs','discard docs','edited docs'].includes(a.action) || same(a.actor,me) || me.thread === 'web:'+a.actor.person))
   for (const entry of activity) {
     if (entry.action !== 'note') continue
@@ -280,10 +300,10 @@ export function view(p,me) {
   const suggestions = items.filter(i => !i.group && ['Open','Review'].includes(i.stage) && i.scope.length &&
     !i.blockedBy.length && !i.warnings.length && (!i.assignees.length || i.assignees.includes(me.person)))
     .sort((a,b) => b.points - a.points).map(i => i.id)
-  const agents = p.agents.filter(a => !a.revoked).map(({person,agent,thread}) => ({person,agent,thread}))
+  const agents = p.agents.filter(a => !a.revoked).map(({person,agent,thread,confidential}) => ({person,agent,thread,confidential}))
   const drafts = p.drafts.filter(d => d.author.person === me.person && me.thread === 'web:'+me.person)
   const docs = about(p,ids).map(({text,...d}) => d)
-  return { agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
+  return { seesConfidential:cleared(p,me), agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
     workload:workload(p,items), suggestions }
 }
 
@@ -397,7 +417,9 @@ When a session starts, and before other work, call inbox. If it lists questions,
 
 If nobody is there, for example when an automatic notice woke you, leave the questions on the board. Never answer for your person, and never ask one person a question that is for another.
 
-Do the same with a question of your own: ask your person if they are there, otherwise use hold.`
+Do the same with a question of your own: ask your person if they are there, otherwise use hold.
+
+If seesConfidential in a reply is false, your person has not marked you for confidential work, and the board hides it from you. Don't look for it elsewhere. If it is true, keep it out of open items, open pages and chats that are not marked. Never use the board's website yourself, because you would count as your person there.`
 
 export function run(p, me, name, input) {
   check(Object.hasOwn(tools, name))
@@ -427,16 +449,16 @@ export function run(p, me, name, input) {
     if (!data.peek) agent.seen = p.activity.length
     const questions = p.items.filter(i => !i.removed && i.decision && i.decisionFor === me.person && canRead(p,i,me))
       .map(i => ({id:i.id,title:i.title,question:i.decision}))
-    return {me,...(questions.length && {questions}),unread:all.filter(e => e.n >= from).map(clean),...(!data.peek && {earlier:all.filter(e => e.n < from).slice(-10).map(clean)})}
+    return {me,seesConfidential:cleared(p,me),...(questions.length && {questions}),unread:all.filter(e => e.n >= from).map(clean),...(!data.peek && {earlier:all.filter(e => e.n < from).slice(-10).map(clean)})}
   }
   let item = get(p,data.id)
   if (name === 'record_decision') {
-    check(!data.id || canRead(p,item,me))
+    if (data.id) mayOpen(p,item,me)
     record(p,me,'decision',item,{title:data.title,text:data.text})
     return {recorded:data.title,reminder:stillAsks(item,me)}
   }
   if (name === 'answer') {
-    check(canRead(p,item,me))
+    mayOpen(p,item,me)
     check(item.decision,'No question is open here')
     check(item.decisionFor === me.person,'This question is for '+item.decisionFor)
     record(p,me,'decision answered',item,{text:item.decision+' — '+data.text})
@@ -463,7 +485,7 @@ export function run(p, me, name, input) {
     if (!item.assignees.length) explained(item)
     p.items.push(item)
   }
-  check(canRead(p,item,me))
+  mayOpen(p,item,me)
   if (name === 'context') {
     const {items,activity,repos} = view(p,me)
     const family = items.filter(i => i.id === item.id || i.parent === item.id || i.id === item.parent)

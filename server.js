@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
-import { tools, instructions, check, record, Refused, expire, run, view, withNews } from './board.js'
+import { tools, instructions, check, cleared, record, Refused, expire, run, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 import { addPages, compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
@@ -159,7 +159,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   // With sharedDocs the handbook belongs to all members alike.
   const common = path => projects[path].sharedDocs === true
   const pagesFor = (path,p,me) => db.prepare('SELECT route, meta FROM pages WHERE path=?').all(path)
-    .filter(row => common(path) || p.pages?.person === me.person || p.pages?.open.includes(row.route))
+    .filter(row => common(path) || (p.pages?.person === me.person && cleared(p,me)) || p.pages?.open.includes(row.route))
 
   const rates = new Map()
   const server = vite?.httpServer || createServer()
@@ -205,6 +205,12 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         check(isIP(address || ''))
         subject = await whois(address)
         check(tailnet.logins.includes(subject),'Your Tailscale account is not on the list for this board')
+      }
+      // Programs on a member's computer reach this address too, and would count as that person. Every browser says where a request comes from.
+      if (hosted && route !== 'mcp') {
+        const from = req.headers['sec-fetch-site']
+        check(from,'This site is for people. Agents use the address ending in /mcp with their own token')
+        check(['none','same-origin'].includes(from) || (req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate'))
       }
       if (short) return res.writeHead(302,{Location:home+req.url.slice(1)}).end()
       const cookie = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')

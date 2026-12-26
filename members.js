@@ -2,7 +2,7 @@ import { importSteps, exportSteps } from './steps.js'
 import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { access, check, move, record, remove, run, view, expire, web } from './board.js'
+import { access, check, markAgent, move, record, remove, run, view, expire, web } from './board.js'
 export { web }
 
 const label = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/)
@@ -51,16 +51,18 @@ export function human(p,me,name,args) {
   if (name === 'steps') return importSteps(p,me,args)
   if (name === 'markdown') return exportSteps(p,me)
   if (name === 'access') return access(p,me,args)
+  if (name === 'clearance') return markAgent(p,me,args)
   if (name === 'register') {
-    const parsed = z.strictObject({agent:label,thread:label.optional()}).safeParse(args)
+    const parsed = z.strictObject({agent:label,thread:label.optional(),confidential:z.boolean()}).safeParse(args)
+    check(typeof args.confidential === 'boolean','Say whether this agent may see confidential work')
     check(parsed.success,'Use letters, numbers, spaces, dots or dashes')
-    const {agent} = parsed.data, taken = name => p.agents.some(a => a.thread === name)
+    const {agent,confidential} = parsed.data, taken = name => p.agents.some(a => a.thread === name)
     // Every token is its own worker, even when two share a name.
     let thread = parsed.data.thread, n = 1
     if (!thread) do thread = agent.toLowerCase().replaceAll(' ','-').slice(0,56)+'-'+n++; while (taken(thread))
     check(!taken(thread),'Thread name already used')
     const token = randomBytes(32).toString('base64url')
-    p.agents.push({person:me.person,agent,thread,digest:digest(token),seen:p.activity.length})
+    p.agents.push({person:me.person,agent,thread,confidential,digest:digest(token),seen:p.activity.length})
     record(p,me,'registered thread',null,{agent,thread})
     return {token}
   }
