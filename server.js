@@ -4,7 +4,7 @@ import { databaseFile } from './storage.js'
 import { createServer, request } from 'node:http'
 import { isIP } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
-import { chmodSync, existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
@@ -12,7 +12,7 @@ import { identify, web, human, join } from './members.js'
 import { tools, instructions, check, record, Refused, expire, run, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
-import { compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
+import { addPages, compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
 import { z } from 'zod'
 
 async function mcp(req, res, dispatch, payload) {
@@ -68,6 +68,9 @@ function tailscaleLogin(address) {
   }).on('timeout',function() { this.destroy(Error('Tailscale did not answer')) }).on('error',reject).end())
 }
 
+// What an agent needs to work here, so that new members need no access to our repository.
+export const kit = ['stdio.mjs','watch.mjs',...readdirSync('skills').map(name => 'skills/'+name+'/SKILL.md')]
+
 export function openProjects(file,shared) {
   const locked = shared?.locked === true
   const db = new DatabaseSync(file)
@@ -117,12 +120,12 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   const login=locked && lockedLogin(db)
   const hosted = shared && !locked, tailnet = hosted && shared.tailscale
   const keys = hosted && !tailnet && (accessKeys || createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer)))
-  function webView(result) {
+  function webView(result,path) {
     for (const i of result.items) {
       if (i.progress) i.progressHtml=markdown.render(i.progress)
       if (i.context) i.contextHtml=markdown.render(i.context)
     }
-    return Object.assign(result,{local:!shared,access:keys ? 'cloudflare' : tailnet ? 'tailscale' : false,brand,version})
+    return Object.assign(result,{local:!shared,access:keys ? 'cloudflare' : tailnet ? 'tailscale' : false,brand,version,sharedDocs:projects[path].sharedDocs === true})
   }
   const version = existsSync('VERSION') ? readFileSync('VERSION','utf8').trim() : undefined
   const load = db.prepare('SELECT state FROM projects WHERE path=?')
@@ -182,7 +185,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       const home = shared ? shared.home : '/orchard/skyline/'
       const short = home && (req.url === '/' || req.url.startsWith('/docs/'))
       const routePath = short ? home : home && req.url==='/mcp' ? home+'mcp' : req.url.split('?')[0]
-      const [,path,route] = routePath.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)(docs\/[\w./-]*|[a-z0-9.-]*)$/) || []
+      const [,path,route] = routePath.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)((?:docs|kit)\/[\w./-]*|[a-z0-9.-]*)$/) || []
       check(path && Object.hasOwn(projects,path))
       let subject, email, expires
       // Cloudflare checks this too. The board refuses anything without a valid pass, so a mistake there opens nothing.
@@ -274,9 +277,15 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           check(pagesFor(path,p,me).some(page => page.route === args.route))
           return name === 'edit_doc' ? editDoc(db,path,p,me,parsed.data,common(path)) : readDoc(db,path,parsed.data,isMcp ? 16000 : editable)
         }
+        if (isMcp && name === 'kit') {
+          check(!args.file || kit.includes(args.file),'Not in the kit')
+          return args.file ? {file:args.file,text:readFileSync(args.file,'utf8')} : {files:kit}
+        }
         if (isMcp && name === 'import_docs') {
           check(common(path) || !p.pages || p.pages.person === me.person,'The handbook belongs to '+p.pages?.person)
-          check(args.replace || !db.prepare('SELECT 1 FROM pages WHERE path=?').get(path),'There is a handbook already. Change pages with edit_doc, or send replace to replace all of them')
+          const there = db.prepare('SELECT 1 FROM pages WHERE path=?').get(path)
+          if (args.add && there) return {added:addPages(db,path,p,me,args.pages)}
+          check(args.replace || !there,'There is a handbook already. Send add to add new pages, change pages with edit_doc, or send replace to replace all of them')
           return {pages:placePages(db,path,p,me,compilePages(path,args.pages))}
         }
         if (isMcp) {
@@ -291,8 +300,12 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           return {}
         }
         const result = human(p,me,name,args)
-        if (name === 'board') webView(result)
+        if (name === 'board') webView(result,path)
         return result
+      }
+      if (req.method === 'GET' && route.startsWith('kit/')) {
+        check(kit.includes(route.slice(4)))
+        return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'}).end(readFileSync(route.slice(4)))
       }
       if (req.method === 'GET' && route.startsWith('docs/')) {
         const {items,activity} = dispatch('board',{})
@@ -338,7 +351,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           if (expires && Date.now() >= expires) return res.end()
           const me = identity(p)
           if (!me || res.writableNeedDrain) return res.end()
-          const next = JSON.stringify(webView(view(p,me)))
+          const next = JSON.stringify(webView(view(p,me),path))
           if (next !== last) res.write('data: '+next+'\n\n')
           last = next
         }}

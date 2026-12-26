@@ -99,7 +99,8 @@ export function rebuildPage(old, body, base, find) {
 }
 
 // files: [{ file: 'repositories/a.md', raw }]. A folder's index.md is the folder's own page in the sidebar.
-export function buildSite(files, { name, footer = '', base = './' }) {
+// `outside` answers for pages that are already on the board when only new ones are built.
+export function buildSite(files, { name, footer = '', base = './', outside }) {
   const read = files.map(readPage).sort((a, b) => a.order - b.order);
   for (const page of read) page.route = base + page.route
   const {groups,pages} = navigation(read)
@@ -108,7 +109,7 @@ export function buildSite(files, { name, footer = '', base = './' }) {
   for (const page of pages) fill(md, page);
   for (const page of pages) for (const { dest, anchor } of page.links) {
     const target = pages.find(item => item.file === dest);
-    if (!target || (anchor && !target.slugs.has(anchor))) throw new Error(`${page.file}: unresolved link to ${dest}${anchor ? '#' + anchor : ''}`);
+    if (target ? anchor && !target.slugs.has(anchor) : !outside?.(dest, anchor)) throw new Error(`${page.file}: unresolved link to ${dest}${anchor ? '#' + anchor : ''}`);
   }
   return { name, footer, pages, groups };
 }

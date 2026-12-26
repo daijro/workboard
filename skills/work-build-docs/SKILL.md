@@ -157,7 +157,7 @@ Node 24. `npm ci`, then `npm test` and `npm run build`. Last run on December 1, 
 
 ## 5. Check it
 
-Run this from a Work Board checkout until it lists every page. It names the first file that would be refused and why, and touches no board.
+Run this from a Work Board checkout until it lists every page. It names the first file that would be refused and why, and touches no board. Without a checkout, go on: an upload with a mistake is refused as a whole and names the problem.
 
 ```sh
 node docs/import.mjs check /path/to/pages
@@ -180,10 +180,12 @@ brain-dump.md   from work-brain-dump
 steps.json      from work-brain-dump
 ```
 
-Show the person the page list, everything marked Unknown and anything you left out. If there is no board yet, you are done here. Otherwise upload only after they agree, from a Work Board checkout, with your own `BOARD_URL` and `BOARD_TOKEN` set:
+Show the person the page list, everything marked Unknown and anything you left out. If there is no board yet, you are done here. Otherwise upload only after they agree, with your own `BOARD_URL` and `BOARD_TOKEN` set. The tool kit returns stdio.mjs:
 
 ```sh
 node stdio.mjs import-docs /path/to/pages
 ```
+
+If the board has a handbook already, put only your new pages into the folder and end the command with `--add`. They may link to the pages that are there.
 
 For a few corrections use edit_doc on the board instead. **An import replaces every imported page of that project.** If the board already has pages, compare them first (`docs` lists them, `read_doc` returns the text) and carry over what people changed. On some boards the handbook belongs to all members, on others your person opens each page. Never open pages for them.

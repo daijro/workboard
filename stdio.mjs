@@ -29,7 +29,7 @@ if (tool) {
     if (tool === 'import-docs') {
       const pages = readdirSync(args,{recursive:true}).map(file => file.replaceAll('\\','/')).filter(file => file.endsWith('.md'))
         .map(file => ({file,raw:readFileSync(args+'/'+file,'utf8')}))
-      args = JSON.stringify({pages,...(process.argv[4] === '--replace' && {replace:true})})
+      args = JSON.stringify({pages,...(['--add','--replace'].includes(process.argv[4]) && {[process.argv[4].slice(2)]:true})})
       tool = 'import_docs'
     }
     const [method,params] = tool === 'tools' ? ['tools/list',{}] : ['tools/call',{name:tool,arguments:JSON.parse(args || '{}')}]

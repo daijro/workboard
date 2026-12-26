@@ -25,17 +25,36 @@ export function compileDocs(path,dir) {
   return compile(path,files)
 }
 
-function compile(path,files) {
-  const site = buildSite(files,{base:path+'docs/'})
+function compile(path,files,outside) {
+  const site = buildSite(files,{base:path+'docs/',outside})
   check(new Set(site.pages.map(p=>p.route)).size === site.pages.length && !site.pages.some(p=>p.route===path+'docs/search.json'),'Duplicate or reserved route')
   return site
 }
 
 // Pages sent by an agent. The same rules as a folder, and the reason in words it can act on.
-export function compilePages(path,pages) {
+export function compilePages(path,pages,outside) {
   for (const {file} of pages) check(/^[\w./-]+\.md$/.test(file) && !file.split('/').some(part => !part || part.startsWith('.')) && !file.startsWith('_board'),'Use URL-safe Markdown filenames outside _board')
-  try { return compile(path,pages.map(({file,raw}) => ({file,raw}))) }
+  try { return compile(path,pages.map(({file,raw}) => ({file,raw})),outside) }
   catch (e) { throw new Refused(e.message || 'Duplicate or reserved route') }
+}
+
+// Whether a page and its heading are on the board.
+const onBoard = (db,path) => {
+  const target = db.prepare(`SELECT 1 FROM pages WHERE path=? AND json_extract(meta,'$.file')=? AND instr(html,?)`)
+  return (file,anchor) => target.get(path,file,anchor ? 'id="'+anchor+'"' : '<')
+}
+
+// New pages next to the ones that are there, inside the caller's transaction.
+export function addPages(db,path,p,actor,pages) {
+  const exists = onBoard(db,path)
+  for (const {file} of pages) check(!exists(file),file+' is on the board already. Change it with edit_doc')
+  const site = compilePages(path,pages,exists)
+  const insert = db.prepare('INSERT INTO pages VALUES (?,?,?,?,?)')
+  for (const {html,body,slugs,links,...meta} of site.pages) insert.run(path,meta.route,JSON.stringify(meta),html,body)
+  const index = JSON.parse(db.prepare('SELECT data FROM indexes WHERE path=?').get(path).data)
+  db.prepare('UPDATE indexes SET data=? WHERE path=?').run(JSON.stringify(index.concat(JSON.parse(searchIndex(site)))),path)
+  record(p,actor,'added '+site.pages.length+' docs pages')
+  return site.pages.length
 }
 
 // Replaces the handbook inside the caller's transaction.
@@ -101,8 +120,7 @@ export function editDoc(db,path,p,me,{route,text,revision:read,old,new:next,note
   check(body.length <= editable,'The page is too long')
   let html, meta
   try {
-    const target = db.prepare(`SELECT 1 FROM pages WHERE path=? AND json_extract(meta,'$.file')=? AND instr(html,?)`)
-    const built = rebuildPage(JSON.parse(page.meta),body,path+'docs/',(file,anchor) => target.get(path,file,anchor ? 'id="'+anchor+'"' : '<'))
+    const built = rebuildPage(JSON.parse(page.meta),body,path+'docs/',onBoard(db,path))
     const {slugs,links,body:_,...rest} = built
     ;({html,...meta} = rest)
     const index = JSON.parse(db.prepare('SELECT data FROM indexes WHERE path=?').get(path).data).filter(entry => entry.url !== route)

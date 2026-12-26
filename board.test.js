@@ -850,6 +850,12 @@ test('On a tailnet people are known by their device, agents by their token, and 
   assert.equal((await tool('edit_doc',{route,old:'Giraffe',new:'Lion'})).version,3)
   assert.match((await send(path+'docs/search.json',{from:'100.64.0.1'})).text,/Lion/)
   assert.match(await act('100.64.0.2','page',{route,open:true}),/^400/)
+  const more=raw=>[{file:'guide/stops.md',raw:'---\nlabel: Stops\norder: 3\n---\n# Stops\n\n'+raw}]
+  assert.match(await tool('import_docs',{pages:more('[x](nowhere.md)'),add:true}),/unresolved link/)
+  assert.match(await tool('import_docs',{pages:pages.slice(1),add:true}),/guide\/map.md is on the board already/)
+  assert.deepEqual(await tool('import_docs',{pages:more('Panther. See [the map](map.md#map) and [start](../index.md).'),add:true}),{added:1})
+  assert.match((await send(path+'docs/guide/stops',{from:'100.64.0.1'})).text,/Panther.*docs\/guide\/map#map/s)
+  assert.match((await send(path+'docs/search.json',{from:'100.64.0.1'})).text,/Lion.*Panther/s)
   assert.deepEqual(await tool('import_docs',{pages,replace:true}),{pages:2})
   const {execFile}=await import('node:child_process')
   mkdirSync(folder+'/pages/guide',{recursive:true})
@@ -986,4 +992,26 @@ test('The watcher wakes an agent once per batch, without passing on what others 
   await tool('inbox',{})
   await act('note',{id:1,text:'Too much for one hour'})
   assert.equal(await calm(),2)
+})
+
+test('The board hands out its skills and scripts, and nothing else, and the guide names them all',async t=>{
+  const server=serve().listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const url='http://127.0.0.1:'+server.address().port+'/orchard/skyline/', client=new Client({name:'kit',version:'1'})
+  await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer scout-17'}}}))
+  t.after(()=>client.close())
+  const call=async file=>{const r=await client.callTool({name:'kit',arguments:file?{file}:{}});return r.isError?r.content[0].text:JSON.parse(r.content[0].text)}
+  const {files}=await call(), names=readdirSync('skills'), page=readFileSync('app.js','utf8')
+  assert.deepEqual(files,['stdio.mjs','watch.mjs',...names.map(n=>`skills/${n}/SKILL.md`)])
+  for (const name of names) assert.ok(page.includes(`  '${name}':'`),name)
+  for (const file of files) {
+    assert.equal((await call(file)).text,readFileSync(file,'utf8'))
+    assert.equal(await (await fetch(url+'kit/'+file,{headers:{cookie:'member=Mira'}})).text(),readFileSync(file,'utf8'))
+    assert.equal((await fetch(url+'kit/'+file)).status,401)
+  }
+  for (const file of ['server.js','../package.json','skills','/etc/hostname','skills/../server.js']) {
+    assert.equal(await call(file),'Not in the kit')
+    assert.notEqual((await fetch(url+'kit/'+file,{headers:{cookie:'member=Mira'}})).status,200)
+  }
 })

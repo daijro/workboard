@@ -49,7 +49,7 @@ Add the board to your agent's MCP settings:
 
 In the demo, use `scout-17` or `atlas-42` as the token. On your own board, create one for each agent under **Agents**. For clients without HTTP there is [`stdio.mjs`](SETUP.md#connect-agents).
 
-Then copy the folders in [`skills/`](skills) to where your agent looks for skills:
+The **Guide** tab on the board has a ready prompt that connects an agent and installs its skills. By hand, copy the folders in [`skills/`](skills) to where your agent looks for them:
 
 | Skill | What the agent does |
 | --- | --- |
@@ -64,6 +64,7 @@ Then copy the folders in [`skills/`](skills) to where your agent looks for skill
 
 | For | Tools |
 | --- | --- |
+| Starting | `kit` hands out the skills and scripts |
 | Finding work | `board` `suggest` `context` `rebuild_graph` |
 | Planning | `create_task` `edit_task` |
 | Holding work | `claim` `progress` `hold` `resume` |
