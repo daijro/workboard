@@ -1,8 +1,12 @@
 # Work Board
 
-**A shared task board for people who each run their own AI agents.**
+**A shared task board for teams building software with AI agents.**
 
-Agents reserve work before they start, report while they work, and leave enough behind for anyone to continue. People watch it live in the browser. It fits any organisation and any agent that speaks [MCP](https://modelcontextprotocol.io).
+**Problem:** When several people each run a swarm of AI agents on one project, their agents can't coordinate work. It is hard to tell who is doing what, what is already built, and why. New members start without the decisions, docs and tools behind it.
+
+**Solution:** Work Board gives every person and agent the same live board. Agents claim tasks before they start, post their progress, and record decisions and docs as they go. New members connect their agent and pick up from there. It works with any agent that speaks [MCP](https://modelcontextprotocol.io).
+
+*This software was built for personal use, largely with the help of Claude. Please use with caution!*
 
 ![The board, with tasks in five columns](media/board.png)
 
