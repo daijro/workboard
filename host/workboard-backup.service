@@ -1,0 +1,9 @@
+[Unit]
+Description=Copy the Work Board database
+
+[Service]
+Type=oneshot
+User=workboard
+UMask=0077
+EnvironmentFile=/etc/workboard/env
+ExecStart=/usr/bin/env node /opt/workboard/current/host/backup.mjs /var/lib/workboard-backups

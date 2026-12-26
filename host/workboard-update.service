@@ -1,0 +1,7 @@
+[Unit]
+Description=Install the newest signed Work Board release
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/workboard/current/update.sh

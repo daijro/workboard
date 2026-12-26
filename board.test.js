@@ -255,7 +255,7 @@ test('A stdio-only client reaches the same project', async t => {
   assert.deepEqual(JSON.parse(response.content[0].text).me,scout)
 })
 
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { importDocs } from './docs/import.mjs'
 test('Repeatable scoped import, stable nested links, search and rollback', async t => {
@@ -870,4 +870,20 @@ test('Only a release signed with the right key is installed, and never an older 
   assert.equal(next(),'')
   tag('v12','good')
   assert.equal(next(),'v12')
+})
+
+test('A backup is a complete copy, and only the last 14 stay',t=>{
+  const folder=mkdtempSync('./.import-')
+  t.after(()=>rmSync(folder,{recursive:true}))
+  mkdirSync(folder+'/copies')
+  const save=()=>spawnSync(process.execPath,['host/backup.mjs',folder+'/copies'],{encoding:'utf8',env:{BOARD_DATA:folder}})
+  assert.match(save().stdout,/No database yet/)
+  const db=new DatabaseSync(folder+'/shared.sqlite')
+  db.exec('CREATE TABLE projects (path TEXT, state TEXT)')
+  db.prepare('INSERT INTO projects VALUES (?,?)').run('/a/b/',JSON.stringify({items:[1,2,3]}))
+  for (let n=10;n<26;n++) writeFileSync(`${folder}/copies/workboard-2001-01-${n}T000000.sqlite`,'')
+  assert.match(save().stdout,/with 3 items/)
+  const files=readdirSync(folder+'/copies').sort()
+  assert.equal(files.length,14)
+  assert.equal(new DatabaseSync(folder+'/copies/'+files.at(-1),{readOnly:true}).prepare('SELECT count(*) n FROM projects').get().n,1)
 })

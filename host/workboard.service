@@ -1,0 +1,26 @@
+[Unit]
+Description=Work Board
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=workboard
+WorkingDirectory=/opt/workboard/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/workboard/env
+ExecStart=/usr/bin/env node server.js
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=800M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/workboard
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -170,7 +170,8 @@ node local.mjs apply "$STEPS" "$PAGES"
 
 ## Backups
 
-- Stop the server and copy the database from the data folder. Protect the copy like the original.
+- On a server, `workboard-backup.timer` saves a checked copy every night and keeps 14. Put the folder on another disk if you can.
+- By hand: stop the server and copy the database from the data folder. Protect the copy like the original.
 - To restore, stop the server and put the copy back as `shared.sqlite`.
 - `node local.mjs reset` saves a backup next to the database, then clears tasks, docs and tokens. It keeps your name and password.
 
@@ -235,4 +236,4 @@ Whoever has this file can change your boards. Keep it on one computer.
 | `/etc/workboard/env` | `BOARD_CONFIG`, `BOARD_DATA`, and `BOARD_SOCKET` or `PATH` if needed |
 | `/opt/workboard/repo.git` | `git clone --bare` of the repository |
 
-The service runs `node server.js` in `/opt/workboard/current` as the user `workboard`. Two more units are expected: `workboard-backup.service`, and a timer that runs `/opt/workboard/current/update.sh` every five minutes. For the first version run `update.sh` from a checkout.
+Create the user `workboard` and give it `/var/lib/workboard` and `/var/lib/workboard-backups`. Copy the units from [`host/`](host) to `/etc/systemd/system`. Run `update.sh` once from a checkout to install the first version, then enable `workboard.service`, `workboard-backup.timer` and `workboard-update.timer`.

@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for a new Work Board release every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
