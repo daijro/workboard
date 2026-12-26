@@ -784,3 +784,90 @@ test('An answer given in chat closes the question, for that person only',()=>{
   run(p,scout,'hold',{id,state:'Open',decisionFor:'Leon',decision:'Secret zebra?'})
   assert.throws(()=>run(p,atlas,'answer',{id,text:'x'}),{message:'Unavailable'})
 })
+
+test('On a tailnet people are known by their device, agents by their token, and both share the handbook',async t=>{
+  const path='/team/board/', shared={origin:'https://board.example.org',tailscale:{logins:['mira@github','leon@github']},home:path,
+    projects:{[path]:{name:'Skyline',sharedDocs:true,repos:{A:{needs:[]}}}}}
+  const folder=mkdtempSync('./.import-'), devices={'100.64.0.1':'mira@github','100.64.0.2':'leon@github','100.64.0.3':'eve@github','100.64.0.4':undefined}
+  assert.throws(()=>openProjects(':memory:',{...shared,tailscale:{logins:[]}}))
+  assert.throws(()=>openProjects(':memory:',{...shared,origin:'http://board.example.org'}))
+  const server=serve({file:folder+'/shared.sqlite',shared,whois:async address=>devices[address]}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  const send=(route,{from,body,headers={},host='board.example.org'}={})=>new Promise((resolve,reject)=>{
+    const req=rawRequest({port:server.address().port,host:'127.0.0.1',path:route,method:body?'POST':'GET',headers:{host,...(from&&{'x-forwarded-for':from}),...(body&&{'content-type':'application/json'}),...headers}},res=>{
+      let text=''
+      res.on('data',d=>text+=d).on('end',()=>resolve({status:res.statusCode,text,cookie:res.headers['set-cookie']}))
+    }).on('error',reject)
+    req.end(body&&JSON.stringify(body))
+  })
+  const act=async(from,name,args={},headers)=>{const r=await send(path+'action',{from,body:{name,args},headers});return r.status===200?JSON.parse(r.text):r.status+' '+r.text}
+  for (const from of [undefined,'100.64.0.3','100.64.0.4','nonsense','100.64.0.1, 100.64.0.3'])
+    for (const route of ['/','/docs/',path,path+'app.js',path+'events',path+'docs/']) assert.equal((await send(route,{from})).status,400,from+route)
+  assert.match(await act('100.64.0.3','board',{},{cookie:'member=Mira'}),/not on the list/)
+  assert.equal((await send(path,{from:'100.64.0.1',host:'other.example.org'})).status,400)
+  assert.match(await act('100.64.0.1','board',{},{origin:'https://evil.example.org'}),/^400/)
+  assert.match(await act('100.64.0.1','board'),/^401/)
+  for (const [from,name] of [['100.64.0.1','Mira'],['100.64.0.2','Leon']]) assert.equal((await send(path+'login',{from,body:{name}})).status,200)
+  assert.match((await send(path+'login',{from:'100.64.0.2',body:{name:'Mira'}})).text,/Unavailable/)
+  assert.equal((await act('100.64.0.2','board',{},{cookie:'member=Mira'})).me.person,'Leon')
+  assert.equal((await act('100.64.0.1','board')).access,'tailscale')
+  const {token}=await act('100.64.0.2','register',{agent:'Atlas',thread:'one'})
+  const tool=async(name,args,bearer=token)=>{
+    const r=await send(path+'mcp',{body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},headers:{authorization:'Bearer '+bearer,accept:'application/json, text/event-stream'}})
+    if (r.status!==200) return r.status
+    const {result}=JSON.parse(r.text)
+    return result.isError ? result.content[0].text : JSON.parse(result.content[0].text)
+  }
+  assert.equal(await tool('board',{},'wrong'),401)
+  const pages=[{file:'index.md',raw:'---\nlabel: Start\norder: 1\n---\n# Start\n\n[Map](guide/map.md)'},{file:'guide/map.md',raw:'---\nlabel: Map\norder: 2\n---\n# Map\n\nZebra.'}]
+  assert.match(await tool('import_docs',{pages:pages.slice(0,1)}),/unresolved link/)
+  for (const file of ['../x.md','/x.md','a/../x.md','.x.md','_board/x.md','x.txt']) assert.match(await tool('import_docs',{pages:[{...pages[1],file}]}),/filenames/,file)
+  assert.deepEqual(await tool('import_docs',{pages}),{pages:2})
+  assert.match(await tool('import_docs',{pages}),/handbook already/)
+  assert.match((await send(path+'docs/guide/map',{from:'100.64.0.1'})).text,/read and edit this page.*Zebra/s)
+  const route=path+'docs/guide/map', edited=await act('100.64.0.1','edit_doc',{route,old:'Zebra',new:'Giraffe'})
+  assert.equal(edited.version,2)
+  assert.match((await tool('read_doc',{route})).text,/Giraffe/)
+  assert.equal((await tool('edit_doc',{route,old:'Giraffe',new:'Lion'})).version,3)
+  assert.match((await send(path+'docs/search.json',{from:'100.64.0.1'})).text,/Lion/)
+  assert.match(await act('100.64.0.2','page',{route,open:true}),/^400/)
+  assert.deepEqual(await tool('import_docs',{pages,replace:true}),{pages:2})
+  const {execFile}=await import('node:child_process')
+  mkdirSync(folder+'/pages/guide',{recursive:true})
+  for (const {file,raw} of pages) writeFileSync(folder+'/pages/'+file,raw)
+  const open=serve().listen(0,'127.0.0.1')
+  await new Promise(resolve=>open.once('listening',resolve))
+  t.after(()=>{open.close();open.closeAllConnections()})
+  const upload=()=>new Promise(resolve=>execFile(process.execPath,['stdio.mjs','import-docs',folder+'/pages'],{env:{BOARD_TOKEN:'scout-17',BOARD_URL:'http://127.0.0.1:'+open.address().port+'/orchard/skyline/mcp'}},(e,out,err)=>resolve(out||err)))
+  assert.equal((await upload()).trim(),'{"pages":2}')
+  const seen=await (await fetch('http://127.0.0.1:'+open.address().port+'/orchard/skyline/docs/',{headers:{cookie:'member=Leon'}})).text()
+  assert.doesNotMatch(seen,/guide\/map/)
+})
+test('Only a release signed with the right key is installed, and never an older one',t=>{
+  const folder=mkdtempSync('./.import-'), at=process.cwd()+'/'+folder
+  t.after(()=>rmSync(folder,{recursive:true}))
+  const sh=(cmd,cwd=at)=>{const r=spawnSync('bash',['-ec',cmd],{cwd,encoding:'utf8',env:{...process.env,WORKBOARD:at+'/app',WORKBOARD_ETC:at+'/etc',GIT_CONFIG_GLOBAL:'/dev/null'}});return (r.stdout+r.stderr).trim()}
+  sh(`mkdir -p app etc; for k in good bad; do ssh-keygen -q -t ed25519 -N '' -f $k; done; echo "release $(cut -d' ' -f1,2 good.pub)" > etc/release.signers
+    git init -q -b main work; cd work; git config user.name R; git config user.email r@example.org; git config gpg.format ssh; git commit -q --allow-empty -m one`)
+  const tag=(name,key)=>sh(`git -c user.signingkey=../${key} tag ${key?'-s':'-a'} ${name} -m x; git push -q --force ../app/repo.git ${name}`,at+'/work')
+  sh('git clone -q --bare work app/repo.git')
+  const next=()=>sh('bash ../update.sh --check')
+  assert.equal(next(),'')
+  tag('v1','good')
+  assert.equal(next(),'v1')
+  tag('v2','')
+  tag('v3','bad')
+  assert.equal(next(),'v1')
+  sh('git update-ref refs/tags/v9 $(git rev-parse refs/tags/v1)',at+'/app/repo.git')
+  assert.equal(next(),'v1')
+  tag('v10','good')
+  assert.equal(next(),'v10')
+  sh('mkdir -p app/releases/v10; ln -sfn releases/v10 app/current; git -C app/repo.git tag -d v10')
+  assert.equal(next(),'')
+  tag('v11','good')
+  sh('echo v11 > app/failed')
+  assert.equal(next(),'')
+  tag('v12','good')
+  assert.equal(next(),'v12')
+})

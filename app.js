@@ -250,7 +250,7 @@ function agentsPage() {
   main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> and give each thread its own token.</p>
     ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread])}</small></span>${a.person===board.me.person?button('Revoke','revoke',a.thread):''}</div>`)}
     ${form('register',field('agent','Agent name')+field('thread','Thread ID'),'Create token')}
-    <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section></div>`
+    <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
 }
 function render() {
   if (dragging) return
@@ -464,7 +464,7 @@ document.addEventListener('click',async event=>{
       return render()
     }
     if (cmd==='logout') {
-      if (board?.access) return location.assign('/cdn-cgi/access/logout')
+      if (board?.access==='cloudflare') return location.assign('/cdn-cgi/access/logout')
       await fetch('logout',{method:'POST'})
       return showLogin()
     }
@@ -474,7 +474,7 @@ document.addEventListener('click',async event=>{
       return render()
     }
     if (cmd==='account') return show('Your name','<p>Everyone on this board sees it on what you claim, finish and write.</p>'+form('rename',field('name','Name',board.me.person,'text','required maxlength="64" autocomplete="nickname"'),'Save')+
-      '<div class="row actions">'+button(board.local?'Switch person':'Sign out','logout')+'</div>')
+      (board.access==='tailscale'?'':'<div class="row actions">'+button(board.local?'Switch person':'Sign out','logout')+'</div>'))
     if (cmd==='close') return dialog.close()
     if (cmd==='open') return detail(id)
     if (cmd==='new') return editor()

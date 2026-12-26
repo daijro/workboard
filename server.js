@@ -1,9 +1,10 @@
 import { lockedLogin } from './locked.js'
 import MarkdownIt from 'markdown-it'
 import { databaseFile } from './storage.js'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
+import { isIP } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
-import { readFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync } from 'node:fs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
@@ -11,7 +12,7 @@ import { identify, web, human, join } from './members.js'
 import { tools, check, record, Refused, expire, run, view } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
-import { editable, editDoc, readDoc } from './docs/import.mjs'
+import { compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
 import { z } from 'zod'
 
 async function mcp(req, res, dispatch, payload) {
@@ -31,13 +32,13 @@ async function mcp(req, res, dispatch, payload) {
   await transport.handleRequest(req, res, payload)
 }
 
-async function read(req) {
+async function read(req, limit = 512 * 1024) {
   check(req.headers['content-type']?.split(';')[0] === 'application/json')
   const chunks = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    check(size < 512 * 1024)
+    check(size < limit)
     chunks.push(chunk)
   }
   return JSON.parse(Buffer.concat(chunks))
@@ -56,6 +57,17 @@ const assets = {
   'mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js','text/javascript']
 }
 
+// Asks the Tailscale on this machine whose device an address belongs to. Tagged devices belong to nobody.
+function tailscaleLogin(address) {
+  return new Promise((resolve,reject) => request({socketPath:'/var/run/tailscale/tailscaled.sock',path:'/localapi/v0/whois?addr='+encodeURIComponent(address),
+    headers:{host:'local-tailscaled.sock'},timeout:4000},async res => {
+    try {
+      const found = JSON.parse(Buffer.concat(await res.toArray()))
+      resolve(res.statusCode === 200 && !found.Node?.Tags?.length ? found.UserProfile?.LoginName : undefined)
+    } catch (e) { reject(e) }
+  }).on('timeout',function() { this.destroy(Error('Tailscale did not answer')) }).on('error',reject).end())
+}
+
 export function openProjects(file,shared) {
   const locked = shared?.locked === true
   const db = new DatabaseSync(file)
@@ -67,7 +79,8 @@ export function openProjects(file,shared) {
     check(shared.home && Object.hasOwn(shared.projects,shared.home) && Object.keys(shared.projects).length===1)
     check(typeof shared.owner==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/.test(shared.owner))
     db.exec('CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY, salt BLOB, verifier BLOB)')
-  } else if (shared) check(shared.projects && /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(shared.issuer))
+  } else if (shared?.tailscale) check(shared.projects && shared.origin?.startsWith('https://') && shared.tailscale.logins?.length && shared.tailscale.logins.every(l => /^[\w.+-]+@[\w.-]+$/.test(l)))
+  else if (shared) check(shared.projects && /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(shared.issuer))
   const projects = shared?.projects ?? {'/orchard/skyline/':example(),'/grove/dawn/':{
     name:'Dawn',people:[],items:[],activity:[],agents:[],docs:[],drafts:[],repos:{D:{needs:[]}}
   }}
@@ -75,7 +88,7 @@ export function openProjects(file,shared) {
   const audiences = new Map()
   for (const [path,config] of Object.entries(projects)) {
     check(/^\/[a-z0-9-]+\/[a-z0-9-]+\/$/.test(path))
-    if (shared && !locked) {
+    if (shared && !locked && !shared.tailscale) {
       check(typeof config.audience === 'string' && config.audience && shared.origin.startsWith('https://'))
       const org = path.split('/')[1]
       check(!audiences.has(config.audience) || audiences.get(config.audience) === org,'Separate organisations need separate audiences')
@@ -87,6 +100,11 @@ export function openProjects(file,shared) {
     }
     const state = shared ? {name:config.name,repos:config.repos,members:[],people:locked?[shared.owner]:[],agents:[],items:[],activity:[],docs:[],drafts:[]} : config
     db.prepare('INSERT OR IGNORE INTO projects VALUES (?,?)').run(path,JSON.stringify(state))
+    if (!shared) continue
+    // The configuration may add repositories later. Existing ones stay, because work refers to them.
+    const row = db.prepare('SELECT state FROM projects WHERE path=?').get(path), p = JSON.parse(row.state)
+    Object.assign(p,{name:config.name,repos:{...p.repos,...config.repos}})
+    if (JSON.stringify(p) !== row.state) db.prepare('UPDATE projects SET state=? WHERE path=?').run(JSON.stringify(p),path)
   }
   return {db,projects,brand,locked}
 }
@@ -94,17 +112,19 @@ export function openProjects(file,shared) {
 const markdown=new MarkdownIt({html:false}).disable('image')
 markdown.validateLink=url=>/^https?:\/\//i.test(url)
 
-export function serve({file=':memory:',shared,vite,accessKeys}={}) {
+export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLogin}={}) {
   const {db,projects,brand,locked}=openProjects(file,shared)
   const login=locked && lockedLogin(db)
-  const keys = shared && !locked && (accessKeys || createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer)))
+  const hosted = shared && !locked, tailnet = hosted && shared.tailscale
+  const keys = hosted && !tailnet && (accessKeys || createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer)))
   function webView(result) {
     for (const i of result.items) {
       if (i.progress) i.progressHtml=markdown.render(i.progress)
       if (i.context) i.contextHtml=markdown.render(i.context)
     }
-    return Object.assign(result,{local:!shared,access:!!keys,brand})
+    return Object.assign(result,{local:!shared,access:keys ? 'cloudflare' : tailnet ? 'tailscale' : false,brand,version})
   }
+  const version = existsSync('VERSION') ? readFileSync('VERSION','utf8').trim() : undefined
   const load = db.prepare('SELECT state FROM projects WHERE path=?')
   const save = db.prepare('UPDATE projects SET state=? WHERE path=?')
   const streams = new Set()
@@ -133,8 +153,10 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
   }
 
   // Imported pages belong to the person who imported them. Others only learn of a page once it is opened.
+  // With sharedDocs the handbook belongs to all members alike.
+  const common = path => projects[path].sharedDocs === true
   const pagesFor = (path,p,me) => db.prepare('SELECT route, meta FROM pages WHERE path=?').all(path)
-    .filter(row => p.pages?.person === me.person || p.pages?.open.includes(row.route))
+    .filter(row => common(path) || p.pages?.person === me.person || p.pages?.open.includes(row.route))
 
   const rates = new Map()
   const server = vite?.httpServer || createServer()
@@ -154,8 +176,8 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
         check(openLogin || !req.headers['sec-fetch-site'] || ['none','same-origin'].includes(req.headers['sec-fetch-site']))
       }
       if (!shared) check(['127.0.0.1','localhost'].some(h => req.headers.host === h + ':' + port))
-      if (keys) check('https://' + req.headers.host === shared.origin)
-      const origin = keys ? shared.origin : 'http://' + req.headers.host
+      if (hosted) check('https://' + req.headers.host === shared.origin)
+      const origin = hosted ? shared.origin : 'http://' + req.headers.host
       check(!req.headers.origin || req.headers.origin === origin)
       const home = shared ? shared.home : '/orchard/skyline/'
       const short = home && (req.url === '/' || req.url.startsWith('/docs/'))
@@ -173,6 +195,13 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
         check(route === 'mcp' || (payload.sub && payload.email))
         subject = payload.sub
         email = payload.email?.toLowerCase()
+      }
+      // Only the web server in front can reach our socket, so the address it passes on can be believed. Agents bring a token instead.
+      if (tailnet && route !== 'mcp') {
+        const address = req.headers['x-forwarded-for']
+        check(isIP(address || ''))
+        subject = await whois(address)
+        check(tailnet.logins.includes(subject),'Your Tailscale account is not on the list for this board')
       }
       if (short) return res.writeHead(302,{Location:home+req.url.slice(1)}).end()
       const cookie = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
@@ -205,20 +234,20 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
       }
       if (req.method === 'POST' && route === 'logout') {
         if (locked) login.logout(cookie)
-        res.setHeader('Set-Cookie','member=; Max-Age=0; HttpOnly; SameSite=Strict; Path='+path+(keys?'; Secure':''))
+        res.setHeader('Set-Cookie','member=; Max-Age=0; HttpOnly; SameSite=Strict; Path='+path+(hosted?'; Secure':''))
         return res.end()
       }
       if (req.method === 'POST' && route === 'login') {
         const {name,password} = await read(req)
         const person = locked ? login.login(password) : transact(path,p => join(p,name,subject))
-        res.setHeader('Set-Cookie','member='+encodeURIComponent(person)+'; HttpOnly; SameSite=Strict; Path='+path+(keys?'; Secure':''))
+        res.setHeader('Set-Cookie','member='+encodeURIComponent(person)+'; HttpOnly; SameSite=Strict; Path='+path+(hosted?'; Secure':''))
         return res.end('{}')
       }
       const person = cookie
       function identity(p) {
         if (isMcp) return identify(p,req.headers.authorization,!shared)
         if (locked) return login.valid(cookie) ? web(p.people[0]) : undefined
-        if (keys) {
+        if (hosted) {
           // Someone moved over from a private board is known by email until their first visit.
           const member = p.members.find(m => m.subject ? m.subject === subject : m.email && m.email === email)
           if (member) member.subject ??= subject
@@ -239,7 +268,12 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
           const parsed = z.strictObject(tools[name][1]).safeParse(args)
           check(parsed.success,'Check required fields and lengths')
           check(pagesFor(path,p,me).some(page => page.route === args.route))
-          return name === 'edit_doc' ? editDoc(db,path,p,me,parsed.data) : readDoc(db,path,parsed.data,isMcp ? 16000 : editable)
+          return name === 'edit_doc' ? editDoc(db,path,p,me,parsed.data,common(path)) : readDoc(db,path,parsed.data,isMcp ? 16000 : editable)
+        }
+        if (isMcp && name === 'import_docs') {
+          check(common(path) || !p.pages || p.pages.person === me.person,'The handbook belongs to '+p.pages?.person)
+          check(args.replace || !db.prepare('SELECT 1 FROM pages WHERE path=?').get(path),'There is a handbook already. Change pages with edit_doc, or send replace to replace all of them')
+          return {pages:placePages(db,path,p,me,compilePages(path,args.pages))}
         }
         if (isMcp) {
           const result = run(p,me,name,args)
@@ -247,7 +281,7 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
           return result
         }
         if (name === 'page') {
-          check(p.pages?.person === me.person && pagesFor(path,p,me).some(row => row.route === args.route))
+          check(!common(path) && p.pages?.person === me.person && pagesFor(path,p,me).some(row => row.route === args.route))
           p.pages.open = p.pages.open.filter(open => open !== args.route).concat(args.open === true ? args.route : [])
           record(p,me,'changed who can read a docs page')
           return {}
@@ -263,7 +297,7 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
         const site = handbook({name:projects[path].name,...dispatch('docs',{}),decisions},path,brand)
         const {rows,open} = transact(path,p => {
           const me = identity(p)
-          return {rows:pagesFor(path,p,me),open:p.pages?.person === me.person && p.pages.open}
+          return {rows:pagesFor(path,p,me),open:!common(path) && p.pages?.person === me.person && p.pages.open}
         })
         const imported = navigation(rows.map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
         // The generated overview only stands in until the project has its own pages.
@@ -278,7 +312,7 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
           return res.writeHead(200,{'Content-Type':'application/json'}).end('['+data+']')
         }
         const current = imported.pages.find(p => p.route === path+route)
-        if (current && open) Object.assign(current,{open:open.includes(current.route)},
+        if (current && (open || common(path))) Object.assign(current,open ? {open:open.includes(current.route)} : {common:true},
           db.prepare(`SELECT length(body) <= ${editable} AS editable, EXISTS (SELECT 1 FROM versions v WHERE v.path=pages.path AND v.route=pages.route) AS changed FROM pages WHERE path=? AND route=?`).get(path,current.route))
         if (current) current.html = db.prepare('SELECT html FROM pages WHERE path=? AND route=?').get(path,current.route).html
         const page = current || (route === 'docs/' ? imported.pages[0] || site.pages[0] : site.pages.find(p => p.route === path+route))
@@ -309,12 +343,12 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
         return
       }
       if (req.method !== 'POST') return res.writeHead(405).end()
-      const payload = await read(req)
+      const payload = await read(req,isMcp ? 24 * 1024 * 1024 : undefined)
       if (isMcp) return await mcp(req,res,dispatch,payload)
       check(route === 'action')
       const result = dispatch(payload.name,payload.args)
       if (payload.name === 'rename' && !locked)
-        res.setHeader('Set-Cookie','member='+encodeURIComponent(result.person)+'; HttpOnly; SameSite=Strict; Path='+path+(keys?'; Secure':''))
+        res.setHeader('Set-Cookie','member='+encodeURIComponent(result.person)+'; HttpOnly; SameSite=Strict; Path='+path+(hosted?'; Secure':''))
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
     } catch (e) {
       if (res.headersSent) return res.end()
@@ -338,5 +372,10 @@ if (import.meta.main) {
   process.umask(0o077)
   const shared = process.env.BOARD_CONFIG && JSON.parse(readFileSync(process.env.BOARD_CONFIG))
   const file = !shared && process.argv.includes('--demo') ? ':memory:' : databaseFile()
-  serve({file,shared}).listen(4827,'127.0.0.1', () => console.log(shared ? 'Listening on loopback' : 'Local Work Board at http://127.0.0.1:4827'))
+  const socket = process.env.BOARD_SOCKET
+  check(!shared?.tailscale || socket,'Tailscale sign-in needs BOARD_SOCKET, in a folder only the web server can enter')
+  serve({file,shared}).listen(...(socket ? [socket] : [4827,'127.0.0.1']), () => {
+    if (socket) chmodSync(socket,0o660)
+    console.log(shared ? 'Listening on '+(socket || 'loopback') : 'Local Work Board at http://127.0.0.1:4827')
+  })
 }

@@ -1,6 +1,7 @@
 // A stdio-only client needs just this file and Node. Identity stays on the HTTP server.
-// With arguments it calls one tool and prints the answer: node stdio.mjs claim '{"id":4}'. `tools` lists them all.
+// With arguments it calls one tool and prints the answer: node stdio.mjs claim '{"id":4}'. `tools` lists them all. `import-docs <folder>` uploads a handbook.
 import { createInterface } from 'node:readline'
+import { readdirSync, readFileSync } from 'node:fs'
 
 const { BOARD_URL, BOARD_TOKEN, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET } = process.env
 const url = new URL(BOARD_URL)
@@ -22,9 +23,15 @@ async function send(line) {
   return response.status === 202 ? undefined : response.json()
 }
 
-const [tool,args] = process.argv.slice(2)
+let [tool,args] = process.argv.slice(2)
 if (tool) {
   try {
+    if (tool === 'import-docs') {
+      const pages = readdirSync(args,{recursive:true}).map(file => file.replaceAll('\\','/')).filter(file => file.endsWith('.md'))
+        .map(file => ({file,raw:readFileSync(args+'/'+file,'utf8')}))
+      args = JSON.stringify({pages,...(process.argv[4] === '--replace' && {replace:true})})
+      tool = 'import_docs'
+    }
     const [method,params] = tool === 'tools' ? ['tools/list',{}] : ['tools/call',{name:tool,arguments:JSON.parse(args || '{}')}]
     const {result,error} = await send(JSON.stringify({jsonrpc:'2.0',id:1,method,params}))
     if (error || result.isError) throw Error(error?.message || result.content[0].text)

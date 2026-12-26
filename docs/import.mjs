@@ -22,28 +22,43 @@ export function compileDocs(path,dir) {
   }
   collect(dir)
   check(files.length,'No Markdown pages')
+  return compile(path,files)
+}
+
+function compile(path,files) {
   const site = buildSite(files,{base:path+'docs/'})
   check(new Set(site.pages.map(p=>p.route)).size === site.pages.length && !site.pages.some(p=>p.route===path+'docs/search.json'),'Duplicate or reserved route')
   return site
 }
 
+// Pages sent by an agent. The same rules as a folder, and the reason in words it can act on.
+export function compilePages(path,pages) {
+  for (const {file} of pages) check(/^[\w./-]+\.md$/.test(file) && !file.split('/').some(part => !part || part.startsWith('.')) && !file.startsWith('_board'),'Use URL-safe Markdown filenames outside _board')
+  try { return compile(path,pages.map(({file,raw}) => ({file,raw}))) }
+  catch (e) { throw new Refused(e.message || 'Duplicate or reserved route') }
+}
+
+// Replaces the handbook inside the caller's transaction.
+export function placePages(db,path,p,actor,site) {
+  db.prepare('DELETE FROM pages WHERE path=?').run(path)
+  const insert = db.prepare('INSERT INTO pages VALUES (?,?,?,?,?)')
+  const index = searchIndex(site)
+  for (const {html,body,slugs,links,...meta} of site.pages) insert.run(path,meta.route,JSON.stringify(meta),html,body)
+  db.prepare('INSERT OR REPLACE INTO indexes VALUES (?,?)').run(path,index)
+  // Pages start closed to everyone but this person. What they opened before stays open.
+  p.pages = {person:actor.person,open:p.pages?.person === actor.person ? p.pages.open : []}
+  record(p,actor,'imported '+site.pages.length+' docs pages')
+  return site.pages.length
+}
+
 export function importDocs(db,path,dir,actor,site=compileDocs(path,dir)) {
   check(db.prepare('SELECT 1 FROM projects WHERE path=?').get(path),'Unknown project')
   check([actor.person,actor.agent,actor.thread].every(s => typeof s === 'string' && /^[\w .:-]{1,80}$/.test(s)), 'Supply person, agent and thread labels')
-  const index = searchIndex(site)
   const own = !db.isTransaction
   if (own) db.exec('BEGIN IMMEDIATE')
   try {
     const p = JSON.parse(db.prepare('SELECT state FROM projects WHERE path=?').get(path).state)
-    db.prepare('DELETE FROM pages WHERE path=?').run(path)
-    const insert = db.prepare('INSERT INTO pages VALUES (?,?,?,?,?)')
-    for (const {html,body,slugs,links,...meta} of site.pages) {
-      insert.run(path,meta.route,JSON.stringify(meta),html,body)
-    }
-    db.prepare('INSERT OR REPLACE INTO indexes VALUES (?,?)').run(path,index)
-    // Pages start closed to everyone but this person. What they opened before stays open.
-    p.pages = {person:actor.person,open:p.pages?.person === actor.person ? p.pages.open : []}
-    record(p,actor,'imported '+site.pages.length+' docs pages')
+    placePages(db,path,p,actor,site)
     db.prepare('UPDATE projects SET state=? WHERE path=?').run(JSON.stringify(p),path)
     if (own) db.exec('COMMIT')
   } catch(e) {
@@ -69,10 +84,10 @@ export function readDoc(db,path,{route,offset=0,version},size) {
 }
 
 // Keeps every state of the page, the imported one included. Runs inside the caller's transaction.
-export function editDoc(db,path,p,me,{route,text,revision:read,old,new:next,note}) {
+export function editDoc(db,path,p,me,{route,text,revision:read,old,new:next,note},common) {
   const page = getPage(db,path,route)
-  check(page && p.pages?.person === me.person)
-  check(me.thread === 'web:'+me.person || !p.pages.open.includes(route),'Everyone on the project can read this page, so only your person can change it')
+  check(page && (common || p.pages?.person === me.person))
+  check(common || me.thread === 'web:'+me.person || !p.pages.open.includes(route),'Everyone on the project can read this page, so only your person can change it')
   check(page.body.length <= editable,'This page is an archive and stays as it is')
   let body = text
   if (text === undefined) {

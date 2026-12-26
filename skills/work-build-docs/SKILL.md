@@ -180,10 +180,10 @@ brain-dump.md   from work-brain-dump
 steps.json      from work-brain-dump
 ```
 
-Show the person the page list, everything marked Unknown and anything you left out. If there is no board yet, you are done here. Otherwise import only after they agree, on the computer that runs the board, with its `BOARD_DATA` and `BOARD_CONFIG` set:
+Show the person the page list, everything marked Unknown and anything you left out. If there is no board yet, you are done here. Otherwise upload only after they agree, from a Work Board checkout, with your own `BOARD_URL` and `BOARD_TOKEN` set:
 
 ```sh
-node docs/import.mjs /organisation/project/ /path/to/pages "Their name" "Your agent name" "your-thread"
+node stdio.mjs import-docs /path/to/pages
 ```
 
-For a few corrections use edit_doc on the board instead. **An import replaces every imported page of that project.** If the board already has pages, compare them first (`docs` lists them, `read_doc` returns the text) and carry over what people changed. Imported pages are readable only by the person whose name you gave, until they open each one on the board. Never open pages for them.
+For a few corrections use edit_doc on the board instead. **An import replaces every imported page of that project.** If the board already has pages, compare them first (`docs` lists them, `read_doc` returns the text) and carry over what people changed. On some boards the handbook belongs to all members, on others your person opens each page. Never open pages for them.

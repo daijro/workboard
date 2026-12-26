@@ -19,7 +19,9 @@ Also call record_decision for every decision of the person in your material that
 
 If someone else takes over part of the work, sort everything open into three groups in a table at the end of the page: **hand over now**, **keep** and **needs a decision**. Give the reason for each. Work can only be handed over if an agent that has none of your threads, tools or history could start on it today without asking. If it only lacks a description, write the description. If it lacks access, name the access and who grants it.
 
-Put the first group into `steps.json`, in the format the board imports. `progress` carries the whole pickup: where it stands, where the work is, how to set up, the first step and how to check it.
+With a board, create each open piece of work there with create_task: without an assignee to hand it over, with your person as assignee to keep it, and with hold and a question if they must decide. The context carries the whole pickup, as below.
+
+Without a board, put the first group into `steps.json`, in the format the board imports. `progress` carries the whole pickup: where it stands, where the work is, how to set up, the first step and how to check it.
 
 ```json
 {"steps": [{

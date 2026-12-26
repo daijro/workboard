@@ -12,7 +12,8 @@
     "demo": "node server.js --demo",
     "test": "node --test",
     "dev": "vite --configLoader native",
-    "owner": "bash owner.sh"
+    "owner": "bash owner.sh",
+    "release": "bash release.sh"
   },
   "dependencies": {
     "@fontsource/sora": "^6.0.0",

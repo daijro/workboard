@@ -2,7 +2,7 @@
 
 One Node service serves the board, the docs and MCP. SQLite holds everything.
 
-[Try it](#try-it) · [Private board](#a-private-board-on-your-computer) · [Agents](#connect-agents) · [How work moves](#how-work-moves) · [Docs](#docs) · [Import tasks](#import-tasks) · [Backups](#backups) · [Shared use](#shared-use)
+[Try it](#try-it) · [Private board](#a-private-board-on-your-computer) · [Agents](#connect-agents) · [How work moves](#how-work-moves) · [Docs](#docs) · [Import tasks](#import-tasks) · [Backups](#backups) · [Shared use](#shared-use) · [Releases](#releases)
 
 ## Try it
 
@@ -73,6 +73,7 @@ For clients that only speak stdio, run `node stdio.mjs` with `BOARD_URL` and `BO
 ```sh
 node stdio.mjs tools
 node stdio.mjs claim '{"id": 4}'
+node stdio.mjs import-docs ./pages
 ```
 
 - Each thread may send 120 requests a minute.
@@ -125,7 +126,7 @@ node stdio.mjs claim '{"id": 4}'
 There are two ways in:
 
 - **One page:** an agent calls `draft_docs`. You review it under Docs → Drafts and publish it. The items it names link to it.
-- **A whole handbook:** an agent writes a folder with the [work-build-docs](skills/work-build-docs/SKILL.md) skill, and you import it.
+- **A whole handbook:** an agent writes a folder with the [work-build-docs](skills/work-build-docs/SKILL.md) skill. Upload it with `import-docs` as above, or import it on the server:
 
 ```sh
 node docs/import.mjs check "$PAGES"
@@ -138,6 +139,7 @@ node docs/import.mjs /local/project/ "$PAGES" "Your name" Publisher build-1
 - Only you and your agents can edit your pages. Once a page is open to everyone, only you can.
 - Pages over 500,000 characters are archives and cannot be edited.
 - **An import replaces all imported pages of that project**, edits included. Earlier versions stay, as do tasks, drafts and published pages.
+- With `"sharedDocs": true` in the project's configuration, every member reads and edits the handbook. Otherwise the next three points apply.
 - Imported pages start closed. Only you and your agents can read them until you open each one with the switch at its top.
 - Private addresses, home folders and private keys are refused. That is a safety net. Read the pages before you import them.
 
@@ -174,7 +176,9 @@ node local.mjs apply "$STEPS" "$PAGES"
 
 ## Shared use
 
-This is built but not yet proven in production. It relies on Cloudflare Access to check who people are.
+People are recognised by Cloudflare Access or by Tailscale. Nobody needs a password.
+
+### Behind Cloudflare Access
 
 1. Use a separate configuration and data folder. Leave out `locked` and `owner`.
 2. Set `brand`, `origin` (https), `issuer` (your team's Access address), `home` and `projects`. Give each project its Access `audience`, and never share one between organisations.
@@ -187,4 +191,48 @@ The board checks the Access pass on every request itself, MCP included. Without 
 
 People choose a name once, and it stays tied to their Access account.
 
+### On a tailnet
+
+Use this when everyone is on the same Tailscale network, or reaches the server as a shared machine. Nothing is public.
+
+1. In the configuration set `brand`, `origin` (https), `home`, `projects` and `"tailscale": {"logins": ["mira@github", "leon@github"]}`.
+2. Set `BOARD_SOCKET` to a path in a folder that only your web server can enter. The board trusts the address in `X-Forwarded-For`, so nothing else on the machine may reach the socket.
+3. Let the web server listen on the tailnet address only, with a certificate, and pass requests to the socket.
+
+The board asks the local Tailscale whose device is calling and lets in the listed accounts. Agents on machines without an owner need only their token.
+
+### Size
+
 The service is a single process, and each project's state is one row in SQLite. Test with your own load before many people watch at once.
+
+## Releases
+
+One command publishes a new version. Every board installs it by itself within five minutes.
+
+```sh
+npm run release
+```
+
+It shows what is new, runs the tests, signs the next version and pushes it. **A plain push changes no board.** Only a version signed with your release key does, so others can work in the repository without reaching your boards.
+
+On each server, `update.sh` looks for a newer signed version, loads it beside the running one, saves the database, switches, and goes back if it does not start. It never installs an older version. Agents shows which version a board runs.
+
+**Once, for your release key**
+
+```sh
+ssh-keygen -t ed25519 -N '' -C release -f ~/.config/workboard/release_key
+```
+
+Whoever has this file can change your boards. Keep it on one computer.
+
+**Once per server**
+
+| File | Content |
+| --- | --- |
+| `/etc/workboard/release.signers` | `release ` and the first two words of `release_key.pub` |
+| `/etc/workboard/deploy_key` | An SSH key added to the repository as a read-only deploy key |
+| `/etc/workboard/known_hosts` | GitHub's host keys |
+| `/etc/workboard/env` | `BOARD_CONFIG`, `BOARD_DATA`, and `BOARD_SOCKET` or `PATH` if needed |
+| `/opt/workboard/repo.git` | `git clone --bare` of the repository |
+
+The service runs `node server.js` in `/opt/workboard/current` as the user `workboard`. Two more units are expected: `workboard-backup.service`, and a timer that runs `/opt/workboard/current/update.sh` every five minutes. For the first version run `update.sh` from a checkout.

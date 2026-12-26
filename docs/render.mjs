@@ -181,8 +181,8 @@ ${searchBox('in-bar')}
   <script src="${root}docs-open.js"></script>
   <main id="content">
     <article class="prose">
-${page.open === undefined ? '' : `<p class="who" data-route="${esc(page.route)}">${page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'}
-<button type="button" data-do="${page.open ? 'close' : 'open'}">${page.open ? 'Make confidential' : 'Open to everyone'}</button>${page.editable ? ' <button type="button" data-do="edit">Edit</button>' : ''}${page.changed ? ' <button type="button" data-do="earlier">Earlier versions</button>' : ''}</p>`}${body}
+${page.open === undefined && !page.common ? '' : `<p class="who" data-route="${esc(page.route)}">${page.common ? 'Everyone on this project can read and edit this page.' : page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'}
+${page.common ? '' : `<button type="button" data-do="${page.open ? 'close' : 'open'}">${page.open ? 'Make confidential' : 'Open to everyone'}</button>`}${page.editable ? ' <button type="button" data-do="edit">Edit</button>' : ''}${page.changed ? ' <button type="button" data-do="earlier">Earlier versions</button>' : ''}</p>`}${body}
     </article>
     <footer>${esc(site.footer)}</footer>
     <nav class="pager" aria-label="Pages">${step(site.pages[at - 1], 'prev', 'Previous')}${step(site.pages[at + 1], 'next', 'Next')}</nav>

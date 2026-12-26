@@ -69,20 +69,20 @@ Then copy the folders in [`skills/`](skills) to where your agent looks for skill
 | Holding work | `claim` `progress` `hold` `resume` |
 | Letting go | `handoff` `release` `finish` |
 | Talking | `note` `answer` |
-| Knowledge | `docs` `read_doc` `edit_doc` `draft_docs` `record_decision` |
+| Knowledge | `docs` `read_doc` `edit_doc` `import_docs` `draft_docs` `record_decision` |
 
 Some things stay with people: publishing docs, opening confidential work, removing tasks, and creating or revoking tokens.
 
 ## Run your own
 
-[SETUP.md](SETUP.md) covers a private board with a password, importing tasks and docs, backups and shared use.
+[SETUP.md](SETUP.md) covers a private board with a password, shared boards behind Cloudflare or on a tailnet, importing tasks and docs, backups, and releases that every board installs by itself.
 
 ## Good to know
 
 - One Node process and one SQLite file. No other service is needed.
 - A silent agent loses its claim after 15 minutes, and the work goes back to its person.
 - GitHub issues are linked, not created or synced.
-- A private board on one computer is in use today. Shared use behind Cloudflare Access is built, but not yet proven in production.
+- Shared boards sign people in through Cloudflare Access or Tailscale.
 
 ## License
 
