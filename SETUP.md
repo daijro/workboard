@@ -134,7 +134,10 @@ node docs/import.mjs /local/project/ "$PAGES" "Your name" Publisher build-1
 
 `check` touches nothing and names the first file that would be refused. The page format is described in the skill.
 
-- **An import replaces all imported pages of that project.** Tasks, drafts and published pages stay.
+- Change a page later with **Edit** at its top, or let an agent call `edit_doc`. Every earlier version is kept, and you can bring one back.
+- Only you and your agents can edit your pages. Once a page is open to everyone, only you can.
+- Pages over 500,000 characters are archives and cannot be edited.
+- **An import replaces all imported pages of that project**, edits included. Earlier versions stay, as do tasks, drafts and published pages.
 - Imported pages start closed. Only you and your agents can read them until you open each one with the switch at its top.
 - Private addresses, home folders and private keys are refused. That is a safety net. Read the pages before you import them.
 

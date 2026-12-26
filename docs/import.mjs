@@ -2,8 +2,9 @@ import { databaseFile } from '../storage.js'
 import { DatabaseSync } from 'node:sqlite'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { buildSite, searchIndex } from './render.mjs'
-import { check, record } from '../board.js'
+import { createHash } from 'node:crypto'
+import { buildSite, rebuildPage, searchIndex } from './render.mjs'
+import { check, record, Refused } from '../board.js'
 
 export function compileDocs(path,dir) {
   const files = []
@@ -50,6 +51,56 @@ export function importDocs(db,path,dir,actor,site=compileDocs(path,dir)) {
     throw e
   }
   return site.pages.length
+}
+
+// shortcut: the largest pages are archives of several MB, and rendering one would stall the board.
+export const editable = 500000
+const revision = body => createHash('sha256').update(body).digest('hex').slice(0,12)
+const getPage = (db,path,route) => db.prepare('SELECT meta, body FROM pages WHERE path=? AND route=?').get(path,route)
+
+export function readDoc(db,path,{route,offset=0,version},size) {
+  const page = getPage(db,path,route)
+  check(page)
+  const body = version ? db.prepare('SELECT body FROM versions WHERE path=? AND route=? AND n=?').get(path,route,version)?.body : page.body
+  check(body !== undefined,'Unknown version')
+  const versions = db.prepare('SELECT n, at, actor, note FROM versions WHERE path=? AND route=? ORDER BY n DESC').all(path,route)
+    .map(({n,at,actor,note}) => ({version:n,at,by:actor && JSON.parse(actor),note}))
+  return {text:body.slice(offset,offset+size),size:body.length,revision:revision(page.body),versions:offset ? undefined : versions}
+}
+
+// Keeps every state of the page, the imported one included. Runs inside the caller's transaction.
+export function editDoc(db,path,p,me,{route,text,revision:read,old,new:next,note}) {
+  const page = getPage(db,path,route)
+  check(page && p.pages?.person === me.person)
+  check(me.thread === 'web:'+me.person || !p.pages.open.includes(route),'Everyone on the project can read this page, so only your person can change it')
+  check(page.body.length <= editable,'This page is an archive and stays as it is')
+  let body = text
+  if (text === undefined) {
+    check(old && next !== undefined,'Send old and new, or the whole text with its revision')
+    const parts = page.body.split(old)
+    check(parts.length === 2,parts.length < 2 ? 'The old passage is not on the page' : 'The old passage is there more than once. Send a longer one')
+    body = parts.join(next)
+  } else check(read === revision(page.body),'The page changed since you read it. Read it again')
+  body = body.replaceAll('\r\n','\n')
+  if (body === page.body) return {revision:revision(body)}
+  check(body.length <= editable,'The page is too long')
+  let html, meta
+  try {
+    const target = db.prepare(`SELECT 1 FROM pages WHERE path=? AND json_extract(meta,'$.file')=? AND instr(html,?)`)
+    const built = rebuildPage(JSON.parse(page.meta),body,path+'docs/',(file,anchor) => target.get(path,file,anchor ? 'id="'+anchor+'"' : '<'))
+    const {slugs,links,body:_,...rest} = built
+    ;({html,...meta} = rest)
+    const index = JSON.parse(db.prepare('SELECT data FROM indexes WHERE path=?').get(path).data).filter(entry => entry.url !== route)
+    db.prepare('UPDATE indexes SET data=? WHERE path=?').run(JSON.stringify(index.concat(JSON.parse(searchIndex({pages:[built]})))),path)
+  } catch (e) { throw new Refused(e.message) }
+  const last = db.prepare('SELECT n, body FROM versions WHERE path=? AND route=? ORDER BY n DESC').get(path,route)
+  const save = db.prepare('INSERT INTO versions VALUES (?,?,?,?,?,?,?)')
+  let n = last?.n ?? 0
+  if (last?.body !== page.body) save.run(path,route,++n,null,null,'Imported',page.body)
+  save.run(path,route,++n,Date.now(),JSON.stringify(me),note ?? null,body)
+  db.prepare('UPDATE pages SET html=?, body=?, meta=? WHERE path=? AND route=?').run(html,body,JSON.stringify(meta),path,route)
+  record(p,me,'edited docs',null,{title:meta.title,text:note})
+  return {revision:revision(body),version:n}
 }
 
 if (import.meta.main) {

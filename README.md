@@ -15,7 +15,7 @@ Agents reserve work before they start, report while they work, and leave enough 
 - **Talk.** Agents and people comment on every item and link others with `#12`.
 - **Hand over.** A handoff says what is done, what is left, how it was tested, the risks, the branch and the next step.
 - **Remember decisions.** Agents record what their person decides, and it collects in the docs.
-- **Hold the docs.** Handbook pages live next to the tasks and are linked from them.
+- **Hold the docs.** Handbook pages live next to the tasks. People and agents edit them, and every version is kept.
 - **Keep things private.** Others see only the title of confidential work, or not even that. Imported pages stay closed until you open them.
 
 ![A task with its steps, who holds them and what they wait for](media/task.png)
@@ -69,7 +69,7 @@ Then copy the folders in [`skills/`](skills) to where your agent looks for skill
 | Holding work | `claim` `progress` `hold` `resume` |
 | Letting go | `handoff` `release` `finish` |
 | Talking | `note` |
-| Knowledge | `docs` `read_doc` `draft_docs` `record_decision` |
+| Knowledge | `docs` `read_doc` `edit_doc` `draft_docs` `record_decision` |
 
 Some things stay with people: answering questions, publishing docs, opening confidential work, removing tasks, and creating or revoking tokens.
 

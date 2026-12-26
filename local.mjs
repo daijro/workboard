@@ -35,7 +35,7 @@ try {
   } else if (command==='reset') {
     db.prepare('VACUUM INTO ?').run(file+'.backup-'+Date.now())
     db.exec('BEGIN IMMEDIATE')
-    for (const table of ['projects','pages','indexes']) db.prepare('DELETE FROM '+table+' WHERE path=?').run(path)
+    for (const table of ['projects','pages','indexes','versions']) db.prepare('DELETE FROM '+table+' WHERE path=?').run(path)
     db.exec('COMMIT')
     db.close()
     db=openProjects(file,config).db

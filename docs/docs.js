@@ -14,16 +14,6 @@ theme.addEventListener('click', () => {
 });
 showTheme();
 
-const access = document.querySelector('.who button');
-access?.addEventListener('click', async () => {
-  const open = access.dataset.open !== 'true';
-  if (open && !confirm('Everyone on this project will be able to read this page. Continue?')) return;
-  const result = await fetch(new URL('action', import.meta.url), {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name: 'page', args: {route: access.dataset.route, open}})}).catch(() => {});
-  if (result?.ok) location.reload();
-  else access.textContent = 'That did not work. Sign in again and retry.';
-});
-
 function revealReference(target) {
   const reference = target?.closest('details.reference');
   if (reference) reference.open = true;
@@ -176,6 +166,70 @@ function filterTables() {
 }
 
 const main = document.querySelector('main'), toc = document.querySelector('.toc');
+
+const act = async (name, args) => {
+  const response = await fetch(new URL('action', import.meta.url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, args }) }).catch(() => { throw Error('Not connected. Copy your text, then reload to sign in again.'); });
+  if (!response.ok) throw Error(await response.text() || 'Sign in again');
+  return response.json();
+};
+let typed;
+const unsaved = () => typed?.isConnected && typed.value !== typed.defaultValue;
+addEventListener('beforeunload', event => { if (unsaved()) event.preventDefault(); });
+function edit(route, page, text, version) {
+  const form = document.createElement('form');
+  form.className = 'edit';
+  form.innerHTML = '<h1></h1><p></p><textarea aria-label="Page in Markdown" spellcheck="true"></textarea><input aria-label="What changed" maxlength="120" placeholder="What changed? Optional"><p role="alert" hidden></p><div><button>Save</button><button type="button">Cancel</button></div>';
+  typed = form.querySelector('textarea');
+  form.querySelector('h1').textContent = version ? 'Earlier version' : 'Edit page';
+  form.querySelector('p').textContent = version ? version + '. Save to bring it back.' : 'Every earlier version is kept.';
+  typed.defaultValue = page.text;
+  typed.value = text;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    event.submitter.disabled = true;
+    const note = form.querySelector('input').value.trim();
+    try {
+      await act('edit_doc', { route, text: typed.value, revision: page.revision, ...(note && { note }) });
+      typed.defaultValue = typed.value;
+      location.reload();
+    } catch (error) {
+      const alert = form.querySelector('[role=alert]');
+      alert.textContent = error.message;
+      alert.hidden = false;
+      event.submitter.disabled = false;
+    }
+  };
+  form.querySelector('[type=button]').onclick = () => location.reload();
+  main.querySelector('.prose').replaceChildren(form);
+  scrollTo(0, 0);
+  typed.setSelectionRange(0, 0);
+  typed.focus();
+  typed.scrollTop = 0;
+}
+const when = at => at ? new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'As imported';
+main.addEventListener('click', async event => {
+  const button = event.target.closest('.who button');
+  if (!button) return;
+  const { route } = button.parentElement.dataset, { do: action, version } = button.dataset;
+  try {
+    if (action === 'open' && !confirm('Everyone on this project will be able to read this page. Continue?')) return;
+    if (action === 'open' || action === 'close') {
+      await act('page', { route, open: action === 'open' });
+      return location.reload();
+    }
+    const page = await act('read_doc', { route });
+    if (action === 'edit') return edit(route, page, page.text);
+    if (version) return edit(route, page, (await act('read_doc', { route, version: Number(version) })).text, button.textContent);
+    button.replaceWith(...page.versions.slice(1).flatMap(({ version, at, by, note }) => {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.dataset.version = version;
+      link.textContent = [when(at), by && (by.agent === 'Web' ? by.person : by.agent), at && note].filter(Boolean).join(' · ');
+      return [document.createElement('br'), link];
+    }));
+  } catch (error) { button.after(' ' + error.message); }
+});
 const pathOf = (url) => url.pathname.replace(/\/$/, '');
 const fetched = new Map();
 const fetchPage = (url) => {
@@ -197,6 +251,10 @@ let shown = pathOf(location), turn = 0;
 fetched.set(shown, Promise.resolve(document.documentElement.outerHTML));
 drawPage();
 async function go(url, back, scrollPosition) {
+  if (unsaved() && !confirm('Leave without saving your changes?')) {
+    if (back) history.forward();
+    return;
+  }
   const mine = ++turn;
   for (const link of $$('[aria-current]', sidenav)) link.removeAttribute('aria-current');
   sidenav.querySelector('.here')?.classList.remove('here');

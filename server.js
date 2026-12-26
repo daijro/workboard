@@ -11,6 +11,8 @@ import { identify, web, human, join } from './members.js'
 import { tools, check, record, Refused, expire, run, view } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
+import { editable, editDoc, readDoc } from './docs/import.mjs'
+import { z } from 'zod'
 
 async function mcp(req, res, dispatch, payload) {
   const api = new McpServer({ name: 'work-board', version: '1.0.0' })
@@ -58,7 +60,7 @@ export function openProjects(file,shared) {
   const locked = shared?.locked === true
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, state TEXT NOT NULL)')
-  db.exec('CREATE TABLE IF NOT EXISTS pages (path TEXT, route TEXT, meta TEXT, html TEXT, body TEXT, PRIMARY KEY(path,route)); CREATE TABLE IF NOT EXISTS indexes (path TEXT PRIMARY KEY, data TEXT)')
+  db.exec('CREATE TABLE IF NOT EXISTS pages (path TEXT, route TEXT, meta TEXT, html TEXT, body TEXT, PRIMARY KEY(path,route)); CREATE TABLE IF NOT EXISTS versions (path TEXT, route TEXT, n INTEGER, at INTEGER, actor TEXT, note TEXT, body TEXT, PRIMARY KEY(path,route,n)); CREATE TABLE IF NOT EXISTS indexes (path TEXT PRIMARY KEY, data TEXT)')
   const brand = shared?.brand || 'Work Board'
   check(/^[\w .-]{1,64}$/.test(brand))
   if (locked) {
@@ -233,10 +235,11 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
       const dispatch = (name,args) => transact(path,p => {
         const me = identity(p)
         check(me && (!expires || expires > Date.now()))
-        if (isMcp && name === 'read_doc') {
-          const row = db.prepare('SELECT substr(body,?,16000) AS text, length(body) AS size FROM pages WHERE path=? AND route=?').get((args.offset||0)+1,path,args.route)
-          check(row && pagesFor(path,p,me).some(page => page.route === args.route))
-          return row
+        if (['read_doc','edit_doc'].includes(name)) {
+          const parsed = z.strictObject(tools[name][1]).safeParse(args)
+          check(parsed.success,'Check required fields and lengths')
+          check(pagesFor(path,p,me).some(page => page.route === args.route))
+          return name === 'edit_doc' ? editDoc(db,path,p,me,parsed.data) : readDoc(db,path,parsed.data,isMcp ? 16000 : editable)
         }
         if (isMcp) {
           const result = run(p,me,name,args)
@@ -275,7 +278,8 @@ export function serve({file=':memory:',shared,vite,accessKeys}={}) {
           return res.writeHead(200,{'Content-Type':'application/json'}).end('['+data+']')
         }
         const current = imported.pages.find(p => p.route === path+route)
-        if (current && open) current.open = open.includes(current.route)
+        if (current && open) Object.assign(current,{open:open.includes(current.route)},
+          db.prepare(`SELECT length(body) <= ${editable} AS editable, EXISTS (SELECT 1 FROM versions v WHERE v.path=pages.path AND v.route=pages.route) AS changed FROM pages WHERE path=? AND route=?`).get(path,current.route))
         if (current) current.html = db.prepare('SELECT html FROM pages WHERE path=? AND route=?').get(path,current.route).html
         const page = current || (route === 'docs/' ? imported.pages[0] || site.pages[0] : site.pages.find(p => p.route === path+route))
         check(page)

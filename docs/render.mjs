@@ -79,6 +79,25 @@ function markdown(base) {
   return md;
 }
 
+function fill(md, page) {
+  const env = { file: page.file, links: [] };
+  page.html = md.render(page.body, env);
+  return Object.assign(page, { headings: env.toc ?? [], slugs: env.slugs, links: env.links });
+}
+
+// One changed page, under the same rules as an import. `find` answers whether another page and its heading exist.
+export function rebuildPage(old, body, base, find) {
+  if (forbidden.test(body)) throw new Error('Remove private addresses, home folders and keys first');
+  const title = /^# (.+)$/m.exec(body)?.[1];
+  if (!title) throw new Error('The page needs a title line: # Title');
+  const page = fill(markdown(base), { ...old, title, body });
+  for (const { dest, anchor } of page.links) {
+    if (dest === page.file ? anchor && !page.slugs.has(anchor) : !find(dest, anchor))
+      throw new Error(`There is no page ${dest}${anchor ? ' with the heading #' + anchor : ''} to link to`);
+  }
+  return page;
+}
+
 // files: [{ file: 'repositories/a.md', raw }]. A folder's index.md is the folder's own page in the sidebar.
 export function buildSite(files, { name, footer = '', base = './' }) {
   const read = files.map(readPage).sort((a, b) => a.order - b.order);
@@ -86,11 +105,7 @@ export function buildSite(files, { name, footer = '', base = './' }) {
   const {groups,pages} = navigation(read)
   const md = markdown(base);
 
-  for (const page of pages) {
-    const env = { file: page.file, links: [] };
-    page.html = md.render(page.body, env);
-    Object.assign(page, { headings: env.toc ?? [], slugs: env.slugs, links: env.links });
-  }
+  for (const page of pages) fill(md, page);
   for (const page of pages) for (const { dest, anchor } of page.links) {
     const target = pages.find(item => item.file === dest);
     if (!target || (anchor && !target.slugs.has(anchor))) throw new Error(`${page.file}: unresolved link to ${dest}${anchor ? '#' + anchor : ''}`);
@@ -166,7 +181,8 @@ ${searchBox('in-bar')}
   <script src="${root}docs-open.js"></script>
   <main id="content">
     <article class="prose">
-${page.open === undefined ? '' : `<p class="who">${page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'} <button type="button" data-route="${esc(page.route)}" data-open="${page.open}">${page.open ? 'Make confidential' : 'Open to everyone'}</button></p>`}${body}
+${page.open === undefined ? '' : `<p class="who" data-route="${esc(page.route)}">${page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'}
+<button type="button" data-do="${page.open ? 'close' : 'open'}">${page.open ? 'Make confidential' : 'Open to everyone'}</button>${page.editable ? ' <button type="button" data-do="edit">Edit</button>' : ''}${page.changed ? ' <button type="button" data-do="earlier">Earlier versions</button>' : ''}</p>`}${body}
     </article>
     <footer>${esc(site.footer)}</footer>
     <nav class="pager" aria-label="Pages">${step(site.pages[at - 1], 'prev', 'Previous')}${step(site.pages[at + 1], 'next', 'Next')}</nav>

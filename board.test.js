@@ -692,3 +692,63 @@ test('A removed item is gone everywhere, unblocks what waited, and leaves its de
   assert.doesNotMatch(JSON.stringify(view(p,leon).activity),/zebra rule|hidden zebra/i)
   assert.match(JSON.stringify(view(p,mira).activity),/Zebra rule/)
 })
+
+test('Handbook pages can be edited by their person and their agents, and no version is lost',async t=>{
+  const folder=mkdtempSync('./.import-'), file=folder+'/project.sqlite', path='/orchard/skyline/', home='/home/'+'mira'
+  const server=serve({file}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  const db=new DatabaseSync(file)
+  t.after(()=>{db.close();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  mkdirSync(folder+'/pages/guide',{recursive:true})
+  const page=(name,text)=>writeFileSync(folder+'/pages/'+name,`---\nlabel: ${name.replace(/\W/g,'')}\norder: 1\n---\n${text}`)
+  page('index.md','# Start\n\nSee [the map](guide/map.md#routes).')
+  page('guide/map.md','# Map\n\nOld zebra text. Same Same.\n\n## Routes\n\nStops.')
+  page('log.md','# Log\n\n'+'A line. '.repeat(70000))
+  importDocs(db,path,folder+'/pages',mira)
+  const url='http://127.0.0.1:'+server.address().port+path, route=path+'docs/guide/map'
+  const act=async(name,args,person='Mira')=>{
+    const r=await fetch(url+'action',{method:'POST',headers:{cookie:'member='+person,'Content-Type':'application/json'},body:JSON.stringify({name,args})}), text=await r.text()
+    return r.ok ? JSON.parse(text) : text
+  }
+  const get=async(r,person='Mira')=>(await fetch(url+r,{headers:{cookie:'member='+person}})).text()
+  const agent=async token=>{
+    const client=new Client({name:token,version:'1'})
+    await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer '+token}}}))
+    t.after(()=>client.close())
+    return async(name,args)=>{const r=await client.callTool({name,arguments:args}),text=r.content[0].text;return r.isError?text:JSON.parse(text)}
+  }
+  const scoutCall=await agent('scout-17'), atlasCall=await agent('atlas-42')
+  assert.doesNotMatch(await get('docs/guide/map'),/Earlier versions/)
+  assert.equal((await scoutCall('edit_doc',{route,old:'Old zebra text',new:'Fresh giraffe text $&',note:'Zebras left'})).version,2)
+  assert.match(await get('docs/guide/map'),/Fresh giraffe text \$&amp;.*/)
+  assert.match(await get('docs/guide/map'),/Earlier versions/)
+  const search=await get('docs/search.json')
+  assert.match(search,/giraffe/)
+  assert.doesNotMatch(search,/zebra/)
+  assert.match(search,/See the map/)
+  for (const [args,message] of [
+    [{old:'Same',new:'x'},/more than once/],[{old:'nowhere',new:'x'},/not on the page/],[{old:'Stops',new:'In '+home+'/work'},/home folders/],
+    [{old:'# Map',new:'Map'},/title line/],[{old:'Stops',new:'[x](gone.md)'},/no page guide\/gone\.md/],[{old:'Stops',new:'[x](../index.md#nope)'},/#nope/],
+    [{old:'Stops',new:'[x](#nope)'},/#nope/],[{text:'# Map'},/changed since/],[{text:'# Map',revision:'wrong'},/changed since/],[{},/Send old and new/]
+  ]) assert.match(await scoutCall('edit_doc',{route,...args}),message)
+  assert.match(await scoutCall('edit_doc',{route:path+'docs/log',old:'# Log',new:'# Log 2'}),/archive/)
+  assert.match(await atlasCall('edit_doc',{route,old:'Stops',new:'Mine'}),/Unavailable/)
+  assert.equal(await act('edit_doc',{route,old:'Stops',new:'Mine'},'Leon'),'Unavailable')
+  assert.equal(await act('read_doc',{route},'Leon'),'Unavailable')
+  assert.doesNotMatch(JSON.stringify((await act('board',{},'Leon')).activity),/Zebras left/)
+  assert.match(JSON.stringify((await act('board',{})).activity),/Zebras left/)
+  await act('page',{route,open:true})
+  assert.match(await scoutCall('edit_doc',{route,old:'Stops',new:'Halts'}),/only your person/)
+  assert.match(await act('edit_doc',{route,old:'Stops',new:'Mine'},'Leon'),/Unavailable/)
+  assert.doesNotMatch(await get('docs/guide/map','Leon'),/class="who"/)
+  const now=await act('read_doc',{route})
+  assert.deepEqual(now.versions.map(v=>[v.version,v.by?.agent,v.note]),[[2,'Scout','Zebras left'],[1,null,'Imported']].map(([v,by,note])=>[v,by??undefined,note]))
+  const first=await act('read_doc',{route,version:1})
+  assert.match(first.text,/Old zebra text/)
+  assert.equal((await act('edit_doc',{route,text:first.text,revision:now.revision,note:'Back'})).version,3)
+  assert.equal(await act('edit_doc',{route,text:'# Late',revision:now.revision}),'The page changed since you read it. Read it again')
+  assert.match((await act('read_doc',{route,version:2})).text,/Fresh giraffe/)
+  importDocs(db,path,folder+'/pages',mira)
+  await act('edit_doc',{route,old:'Stops',new:'Halts'})
+  assert.equal((await act('read_doc',{route})).versions.length,4)
+})

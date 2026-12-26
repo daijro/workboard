@@ -13,4 +13,6 @@ While working, call progress with id and text every five minutes and at mileston
 
 Whenever your person decides something, in chat or anywhere else, call record_decision right away with what they decided, why and what it replaces. Name the item it belongs to, and a confidential item for a confidential decision. Record only their decisions, never your own choices.
 
+When your work makes a handbook page wrong, correct it with edit_doc: the passage as it is in old, the right one in new, and the reason in note. Read the page first with read_doc. Keep confidential work off pages about other things.
+
 Use note for comments. Mention a related task or checklist item with # followed by its internal ID, such as #12. Check context.discussion and references for replies at every progress check. Reply on the same item. Use work-handoff for review or a pause. Work may only become unclaimed when an agent outside your network could pick it up seamlessly. Use release for that, with where it stands, where the work is, how to check it and the first step. If you cannot write that yet, keep it. Verify doneWhen and call finish with tested describing exact checks and results. If decisions changed, use work-brain-dump for a human-reviewed docs update.

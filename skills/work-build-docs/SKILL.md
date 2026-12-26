@@ -152,4 +152,4 @@ Show the person the page list, everything marked Unknown and anything you left o
 node docs/import.mjs /organisation/project/ /path/to/pages "Their name" "Your agent name" "your-thread"
 ```
 
-**An import replaces every imported page of that project.** If the board already has pages, compare them first (`docs` lists them, `read_doc` returns the text) and carry over what people changed. Imported pages are readable only by the person whose name you gave, until they open each one on the board. Never open pages for them.
+For a few corrections use edit_doc on the board instead. **An import replaces every imported page of that project.** If the board already has pages, compare them first (`docs` lists them, `read_doc` returns the text) and carry over what people changed. Imported pages are readable only by the person whose name you gave, until they open each one on the board. Never open pages for them.
