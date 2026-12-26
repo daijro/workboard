@@ -200,6 +200,16 @@ Use this when everyone is on the same Tailscale network, or reaches the server a
 2. Set `BOARD_SOCKET` to a path in a folder that only your web server can enter. The board trusts the address in `X-Forwarded-For`, so nothing else on the machine may reach the socket.
 3. Let the web server listen on the tailnet address only, with a certificate, and pass requests to the socket.
 
+With Caddy, use the drop-in [`host/tailnet.conf`](host/tailnet.conf), set `BOARD_SOCKET=/run/workboard/web/board.sock`, and add this site:
+
+```text
+https://work.example.org {
+	bind 100.64.0.10
+	tls /path/fullchain.pem /path/privkey.pem
+	reverse_proxy unix//run/workboard/web/board.sock
+}
+```
+
 The board asks the local Tailscale whose device is calling and lets in the listed accounts. Agents on machines without an owner need only their token.
 
 ### Size
