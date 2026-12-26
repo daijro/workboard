@@ -35,6 +35,8 @@ function claims(steps) {
   return [...people].map(([person,n],k)=>`${n}/${open.length} ${k?'':'claimed '}by ${person}`).concat(free?free+' unclaimed':[]).join(', ')
 }
 const facts = list => esc(list.filter(Boolean).join(' · '))
+// Sits behind a title. The words are there for a mouse and for screen readers.
+const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5')}</span>` : ''
 const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
 // A reason may say "step 26". Add that step's title, so it can be read on its own.
 const named = text => esc(text).replace(/\bstep (\d+)\b/gi,(raw,n)=>{
@@ -97,7 +99,10 @@ async function connect() {
   stream.onerror = () => {
     $('#status').textContent='Reconnecting'
     $('#status').className='warn'
-    if (stream.readyState === EventSource.CLOSED) showLogin()
+    if (stream.readyState !== EventSource.CLOSED) return
+    if (!board?.access) return showLogin()
+    // Behind Cloudflare this is a restart or an expired sign-in. Keep the page, so nothing typed is lost.
+    setTimeout(()=>post('board',{}).then(connect,()=>$('#status').textContent='Reload to sign in again'),5000)
   }
   stream.onmessage = event => {
     board = JSON.parse(event.data)
@@ -148,10 +153,10 @@ function tile(i) {
   const claimed = list.length ? claims(list) : claim(i)
   const questions = [i,...list].filter(c=>c.decision)
   const overlap = i.stage==='Done' ? [] : i.warnings.filter(w=>!list.some(c=>c.id===w.id))
-  const above = [steps && i.parent && item(i.parent)?.title,i.number && 'Step '+i.number,i.confidential && 'Confidential']
+  const above = [steps && i.parent && item(i.parent)?.title,i.number && 'Step '+i.number]
   return `<div class="slot" data-id="${i.id}"><button class="tile" data-do="open" data-id="${i.id}">
     ${above.some(Boolean)?`<small>${facts(above)}</small>`:''}
-    <b>${esc(i.title)}</b>
+    <b>${esc(i.title)}${lock(i)}</b>
     ${list.length?`<span class="meter">${all(stages.toReversed(),s=>{
       const n=list.filter(c=>lane(c)===s).length
       return n?`<i style="flex:${n};background:${s==='Open'?'var(--edge)':colors[s]}"></i>`:''
@@ -203,7 +208,7 @@ function drawLanes() {
     el.scrollTop=el.scrollLeft=scrolls[key] || 0
     el.onscroll=()=>scrolls[key]=el.scrollTop || el.scrollLeft
   }
-  $('#restricted').innerHTML=all(board.restricted.filter(t=>t.toLowerCase().includes(search.toLowerCase())),t=>`<p>Restricted · ${esc(t)}</p>`)
+  $('#restricted').innerHTML=all(board.restricted.filter(t=>t.toLowerCase().includes(search.toLowerCase())),t=>`<p>${esc(t)}${lock({confidential:true})}</p>`)
 }
 
 function boardPage() {
@@ -328,9 +333,9 @@ function stepRow(c) {
   const why=c.stage==='Done' ? '' : waiting(c.blockedBy.filter(b=>!waits.includes(b)))
   return `<li class="step" data-do="open" data-id="${c.id}" style="--tone:${colors[state(c)]}">
     <span class="dot" role="img" aria-label="${esc(state(c))}">${icon(marks[state(c)])}</span>
-    <div><button data-do="open" data-id="${c.id}">${esc(c.title)}</button>
+    <div><button data-do="open" data-id="${c.id}">${esc(c.title)}${lock(c)}</button>
       <div class="note">${why?named(why):c.progressHtml || c.contextHtml || ''}</div></div>
-    <small>${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${facts([claim(c),c.confidential && 'Confidential'])}</small></li>`
+    <small>${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${esc(claim(c))}</small></li>`
 }
 function detail(id,refresh=false) {
   const i=item(id)
@@ -350,7 +355,7 @@ function detail(id,refresh=false) {
   const pages=board.docs.filter(d=>[i,...list].some(c=>d.items.includes(c.id)))
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
-      <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),i.confidential && (i.hideTitle?'Confidential, title hidden':'Confidential'),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
+      <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
     ${item(i.parent)?button('← '+item(i.parent).title,'open',i.parent,'link'):''}
     ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
@@ -380,6 +385,7 @@ function detail(id,refresh=false) {
     <h2>Comments</h2>${comments.length?activity(comments):''}
     ${form('note',`<textarea name="text" required aria-label="Comment" placeholder="Write a comment. Type #${i.id} to link this item from another one.">${esc(refresh?draft:'')}</textarea>`,'Comment',id)}
     ${log.length?`<details><summary>History</summary>${activity(log)}</details>`:''}`,i.id,'detail')
+  $('#dialogtitle').insertAdjacentHTML('beforeend',lock(i))
   $('#stage').onchange=e=>Promise.resolve(setStage(id,e.target.value)).catch(e=>toast(e.message))
   if (list.length) stepGrid=sortable('.steps',{dragAxis:'y',layoutOnInit:true,layoutDuration:reduced},dropped=>{
     const order=ids(stepGrid), moved=Number(dropped.getElement().dataset.id)
