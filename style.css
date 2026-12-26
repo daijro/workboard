@@ -103,6 +103,8 @@ dialog>:last-child{margin-bottom:0}
 dialog h2{margin:24px 0 8px}
 .top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
 .top .link{padding:4px}
+.back{display:inline-flex;align-items:center;gap:4px}
+.back svg{margin-left:-4px}
 .meta{gap:12px}
 .meta select{height:28px;padding:0 8px;font-size:13px;font-weight:600}
 .meta option{color:var(--text)}

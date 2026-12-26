@@ -167,7 +167,7 @@ ${page.description ? `  <meta name="description" content="${esc(page.description
 <body class="docs">
 <a class="skip" href="#content">Skip to content</a>
 <header class="nav">
-  <a class="brand" href="${root}">← ${esc(brand)}</a>
+  <a class="brand" href="${root}" title="Back to the board"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>${esc(brand)}</a>
   <a href="${root}#Docs">Drafts</a>
   <button id="theme" type="button">${icon('sun',root)}${icon('moon',root)}<span>Theme</span></button>
 </header>

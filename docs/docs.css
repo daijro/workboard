@@ -233,8 +233,19 @@ html[data-theme='dark'] #theme svg:nth-of-type(2), html[data-theme='light'] #the
 }
 @font-face{font-family:Sora;src:url(sora.woff2) format('woff2');font-weight:600}
 .docs :is(h1,h2,h3,.brand){font-family:Sora,system-ui,sans-serif;letter-spacing:-.01em;font-weight:600}
-.docs .nav{grid-template-columns:auto auto 1fr}
-.docs .nav>a{font-size:14px;text-decoration:none}
+/* The header lines up with the columns below it: the board's name above the sidebar, Drafts above the text. */
+.docs{--edge:max(0px,50% - 720px)}
+.docs .nav{grid-template-columns:auto auto 1fr;gap:20px}
+.docs .brand{gap:6px;font-size:15px;word-spacing:.12em}
+.brand svg{flex:none;width:16px;height:16px;margin-left:-4px;fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease,stroke .15s ease}
+.brand:hover svg{stroke:var(--text);transform:translateX(-2px)}
+.docs .nav>a:not(.brand){color:var(--muted)}
+.docs .nav>a:not(.brand):hover{color:var(--text)}
+@media (width > 1000px){
+  .docs .nav{grid-template-columns:calc(var(--side) - 20px + var(--pad)) auto 1fr;gap:0;padding-inline:calc(var(--edge) + 20px) calc(var(--edge) + var(--pad))}
+  .docs .search.in-bar{right:calc(var(--edge) + var(--pad) + 96px)}
+}
+.docs .nav>a:not(.brand){font-size:14px;text-decoration:none}
 .prose input[type=search]{margin-top:20px;background:var(--s1);color:var(--text);border:1px solid var(--line2);height:40px;padding:8px 12px;font:inherit}
 
 .prose > .who { margin: 0 0 16px; color: var(--muted); font-size: 13px; }

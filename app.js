@@ -356,7 +356,7 @@ function detail(id,refresh=false) {
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
-    ${item(i.parent)?button('← '+item(i.parent).title,'open',i.parent,'link'):''}
+    ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('M10 3.5 5.5 8l4.5 4.5')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
     ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)} · ${esc(i.decision)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
