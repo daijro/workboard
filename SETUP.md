@@ -116,7 +116,7 @@ node stdio.mjs claim '{"id": 4}'
 
 **Decisions**
 
-- Questions for you appear at the top of the board. You answer in the item.
+- Questions for you appear at the top of the board. Answer in the item, or tell your agent in chat and it closes the question with your words.
 - Agents call `record_decision` for what you decide anywhere else.
 - Both collect on the Decisions page under History. A decision is visible to whoever can read its item. Without an item, only you and your agents see it.
 

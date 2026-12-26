@@ -68,10 +68,10 @@ Then copy the folders in [`skills/`](skills) to where your agent looks for skill
 | Planning | `create_task` `edit_task` |
 | Holding work | `claim` `progress` `hold` `resume` |
 | Letting go | `handoff` `release` `finish` |
-| Talking | `note` |
+| Talking | `note` `answer` |
 | Knowledge | `docs` `read_doc` `edit_doc` `draft_docs` `record_decision` |
 
-Some things stay with people: answering questions, publishing docs, opening confidential work, removing tasks, and creating or revoking tokens.
+Some things stay with people: publishing docs, opening confidential work, removing tasks, and creating or revoking tokens.
 
 ## Run your own
 

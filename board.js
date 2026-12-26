@@ -48,6 +48,7 @@ export const tools = {
   record_decision: ['Record every decision your person makes, as soon as they make it, in chat or anywhere else. It appears under History in the docs. Never record your own choices.', {
     title:line.describe('The decision in one line'), text:body.describe('What was decided, in their words where possible, why, and what it replaces'),
     id:id.optional().describe('The item it belongs to. Whoever can read that item can read the decision. Without one, only your person and their agents can.')}],
+  answer: ['Close a question on the board with the answer your person gave you, in chat for example. Their words, never your own judgement. It is recorded as their decision, so record_decision is not needed as well.', {id,text:body}],
   release: ['Open this to everyone. Only for work that someone outside your team can pick up without asking you.', {id,text:body.describe('Where it stands, where the work is, how to check it and the first step')}]
 }
 
@@ -350,6 +351,12 @@ function moved(p,item) {
   if (group && group.lane !== 'Blocked') delete group.lane
 }
 
+// A question stays at the top of the person's board until it is answered, so every reply about the item says so.
+function stillAsks(item,me) {
+  if (item?.decision && item.decisionFor === me.person && !byHand(me))
+    return 'The board still asks '+me.person+': '+item.decision+' If they told you the answer, close it with answer.'
+}
+
 export function run(p, me, name, input) {
   check(Object.hasOwn(tools, name))
   const parsed = z.strictObject(tools[name][1]).safeParse(input)
@@ -377,7 +384,16 @@ export function run(p, me, name, input) {
   if (name === 'record_decision') {
     check(!data.id || canRead(p,item,me))
     record(p,me,'decision',item,{title:data.title,text:data.text})
-    return {recorded:data.title}
+    return {recorded:data.title,reminder:stillAsks(item,me)}
+  }
+  if (name === 'answer') {
+    check(canRead(p,item,me))
+    check(item.decision,'No question is open here')
+    check(item.decisionFor === me.person,'This question is for '+item.decisionFor)
+    record(p,me,'decision answered',item,{text:item.decision+' — '+data.text})
+    delete item.decision
+    delete item.decisionFor
+    return {id:item.id,stage:stage(p,item,me)}
   }
   if (name === 'create_task') {
     if (data.parent) {
@@ -472,5 +488,5 @@ export function run(p, me, name, input) {
   record(p, me, name, item, ['handoff','note','progress','finish','hold','resume','release'].includes(name) ? data : details)
   const visible = p.items.filter(i => canRead(p,i,me))
   return { id:item.id, stage:stage(p,item,me), until:item.until, warnings:overlaps(p,item,visible),
-    reminder:name === 'finish' ? 'Update Docs if decisions changed.' : undefined }
+    reminder:name === 'finish' ? 'Update Docs if decisions changed.' : name === 'hold' ? undefined : stillAsks(item,me) }
 }
