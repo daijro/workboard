@@ -249,7 +249,7 @@ function activity(list) {
 function agentsPage() {
   main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> with a token from here. Create one for each agent that works at the same time. Two agents with the same token look like one and can take each other’s work.</p>
     ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread])}</small></span>${a.person===board.me.person?button('Revoke','revoke',a.thread):''}</div>`)}
-    ${form('register',field('agent','Name for this agent, like Claude or Reviewer'),'Create token')}
+    ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"'),'Create token')}
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
 }
 function render() {
@@ -438,6 +438,7 @@ document.addEventListener('submit',async event=>{
     args.blockers=args.blockers.map(Number)
     if (el.elements.confidential) args.confidential=el.elements.confidential.checked
   }
+  if (name==='register' && !args.thread.trim()) delete args.thread
   if (name==='draft_docs') args.items=split(args.items).map(Number)
   if (name==='hold') for (const k of ['reason','decisionFor','decision']) if (!args[k]) delete args[k]
   if (name==='move' && args.before) args.before=Number(args.before)
