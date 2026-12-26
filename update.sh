@@ -34,7 +34,7 @@ ln -s "../../$deps/node_modules" releases/next/node_modules; chmod -R u=rwX,go=r
 rm -rf "releases/$new"; mv releases/next "releases/$new"
 # A version that does not even load never touches the running board.
 (cd "releases/$new" && runuser -u workboard -- "$(command -v node)" --input-type=module -e "await import('$app/releases/$new/server.js')") || { echo "$new" > failed; echo "$new does not load. Still running $now."; exit 1; }
-systemctl start workboard-backup.service
+[ "$now" = v0 ] || systemctl start workboard-backup.service
 use() { ln -sfn "releases/$1" next; mv -T next current; systemctl restart workboard; }
 # It answers a stranger with 400. That is enough to know it runs.
 up() { for _ in $(seq 40); do sleep 1; [ "$(curl -s ${BOARD_SOCKET:+--unix-socket "$BOARD_SOCKET"} -o /dev/null -w '%{http_code}' http://127.0.0.1:4827/)" = 400 ] && return; done; return 1; }
