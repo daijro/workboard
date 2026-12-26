@@ -9,14 +9,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
-import { tools, check, record, Refused, expire, run, view, withNews } from './board.js'
+import { tools, instructions, check, record, Refused, expire, run, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 import { compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
 import { z } from 'zod'
 
 async function mcp(req, res, dispatch, payload) {
-  const api = new McpServer({ name: 'work-board', version: '1.0.0' })
+  const api = new McpServer({ name: 'work-board', version: '1.0.0' }, { instructions })
   for (const [name, [description, inputSchema]] of Object.entries(tools)) {
     api.registerTool(name, { description, inputSchema }, args => {
       try {

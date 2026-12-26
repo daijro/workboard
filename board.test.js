@@ -785,6 +785,24 @@ test('An answer given in chat closes the question, for that person only',()=>{
   assert.throws(()=>run(p,atlas,'answer',{id,text:'x'}),{message:'Unavailable'})
 })
 
+test('inbox lists the open questions for the person of this agent, until they are answered',()=>{
+  const p=example()
+  p.items.forEach(i=>{delete i.decision;delete i.decisionFor})
+  const asked=me=>run(p,me,'inbox',{peek:true}).questions
+  assert.equal(asked(scout),undefined)
+  run(p,scout,'claim',{id:1})
+  run(p,scout,'hold',{id:1,state:'Blocked',reason:'Waits for Mira',decisionFor:'Mira',decision:'Miles or km?'})
+  assert.deepEqual(asked(scout),[{id:1,title:p.items.find(i=>i.id===1).title,question:'Miles or km?'}])
+  assert.equal(asked(atlas),undefined)
+  run(p,scout,'answer',{id:1,text:'Kilometres'})
+  assert.equal(asked(scout),undefined)
+  // A question somebody else keeps confidential is not given away.
+  const {id}=run(p,atlas,'create_task',{...work,confidential:true})
+  run(p,atlas,'claim',{id})
+  run(p,atlas,'hold',{id,state:'Open',decisionFor:'Mira',decision:'Secret zebra?'})
+  assert.equal(asked(scout),undefined)
+})
+
 test('On a tailnet people are known by their device, agents by their token, and both share the handbook',async t=>{
   const path='/team/board/', shared={origin:'https://board.example.org',tailscale:{logins:['mira@github','leon@github']},home:path,
     projects:{[path]:{name:'Skyline',sharedDocs:true,repos:{A:{needs:[]}}}}}
