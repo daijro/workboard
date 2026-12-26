@@ -377,7 +377,8 @@ export function run(p, me, name, input) {
   if (name === 'create_task') {
     if (data.parent) {
       const parent = get(p,data.parent)
-      check(canRead(p,parent,me) && !parent.parent && parent.author.person === me.person)
+      check(canRead(p,parent,me) && parent.author.person === me.person)
+      check(!parent.parent,'#'+parent.id+' is a step itself. Add this to its card instead, #'+parent.parent)
       check(!parent.owner && parent.stage !== 'Done' && stage(p,parent,me) !== 'Done','Choose an unclaimed parent')
     }
     item = { tags:[],assignees:[],blockers:[],issues:[],confidential:false,grants:[],

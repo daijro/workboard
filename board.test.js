@@ -449,6 +449,7 @@ test('A person drags cards between lanes. Blocks, other claims and unfinished st
 })
 test('Steps can wait for steps in another group, but never in a circle',()=>{
   const p=example()
+  assert.throws(()=>run(p,scout,'create_task',{...work,parent:5}),/#5 is a step itself\. Add this to its card instead, #4/)
   run(p,scout,'edit_task',{id:6,blockers:[1]})
   assert.throws(()=>run(structuredClone(p),scout,'edit_task',{id:1,blockers:[6]}),/Circular/)
   assert.throws(()=>run(structuredClone(p),scout,'edit_task',{id:1,blockers:[1]}),/Circular/)
