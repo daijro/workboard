@@ -752,3 +752,13 @@ test('Handbook pages can be edited by their person and their agents, and no vers
   await act('edit_doc',{route,old:'Stops',new:'Halts'})
   assert.equal((await act('read_doc',{route})).versions.length,4)
 })
+
+test('The work list in the brain dump skill can be imported as it is',()=>{
+  const [,json]=readFileSync('skills/work-brain-dump/SKILL.md','utf8').match(/```json\n([\s\S]+?)\n```/)
+  const p=example()
+  assert.deepEqual(importSteps(p,mira,{...JSON.parse(json),apply:true}).created,['1'])
+  const step=view(p,mira).items.find(i=>i.number==='1')
+  assert.match(step.progress,/First step/)
+  assert.equal(step.doneWhen,'Every row has the stop name, and old files still open.')
+  assert.deepEqual(step.assignees,['Mira'])
+})

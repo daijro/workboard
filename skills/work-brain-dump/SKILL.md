@@ -14,3 +14,26 @@ Before sending anything, remove passwords, keys, tokens, private addresses, pers
 Show the cleaned draft to the person. After approval call draft_docs with a title, the whole text, and in items the ID of every task and step it is about. Each of those items then links to the page. The person inspects the exact draft under Docs → Drafts and decides whether to publish. Never act as reviewer or publish automatically. Submit corrections as a new draft and have the person discard the old one.
 
 Also call record_decision for every decision of the person in your material that the Decisions page under History does not have yet, with its original date in the text.
+
+## What can be handed over
+
+If someone else takes over part of the work, sort everything open into three groups in a table at the end of the page: **hand over now**, **keep** and **needs a decision**. Give the reason for each. Work can only be handed over if an agent that has none of your threads, tools or history could start on it today without asking. If it only lacks a description, write the description. If it lacks access, name the access and who grants it.
+
+Put the first group into `steps.json`, in the format the board imports. `progress` carries the whole pickup: where it stands, where the work is, how to set up, the first step and how to check it.
+
+```json
+{"steps": [{
+  "number": "1", "phase": "Exports", "order": 1,
+  "title": "Add stop names to the export",
+  "purpose": "Riders only see IDs in the file they download",
+  "progress": "**Where it stands.** The export writes station IDs. The names exist in C but nobody reads them.\n\n**Where the work is.** Branch `stop-names` in B, file `export/rows.ts`, function `toRow`.\n\n**Set up.** Node 24, `npm ci`, `npm test`. No account needed.\n\n**First step.** Read the name in `toRow` and add it after the ID.\n\n**How to check.** `npm test -- export` passes, and the file for route 12 shows names with accents.",
+  "doneWhen": "Every row has the stop name, and old files still open.",
+  "scope": ["B/export"], "points": 3, "owners": [], "dependsOn": [], "state": "idle"
+}]}
+```
+
+`scope` starts with the name of a repository. `state` is `idle`, `in progress`, `blocked`, `paused` or `done`; blocked and paused need a `reason`.
+
+## Without a board
+
+Write the page to `brain-dump.md` and the list to `steps.json`, next to the handbook if there is one. Clean them the same way and show them to the person. They can be imported later.

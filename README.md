@@ -58,7 +58,7 @@ Then copy the folders in [`skills/`](skills) to where your agent looks for skill
 | [work-claim](skills/work-claim/SKILL.md) | Reserves work, reports progress, answers comments, finishes |
 | [work-handoff](skills/work-handoff/SKILL.md) | Passes unfinished work on |
 | [work-build-docs](skills/work-build-docs/SKILL.md) | Writes a handbook from your repositories, architecture and systems |
-| [work-brain-dump](skills/work-brain-dump/SKILL.md) | Puts everything it knows about an area on one page |
+| [work-brain-dump](skills/work-brain-dump/SKILL.md) | Puts everything it knows on one page, and lists the work others can take over |
 
 ## MCP tools
 
