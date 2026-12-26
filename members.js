@@ -52,8 +52,13 @@ export function human(p,me,name,args) {
   if (name === 'markdown') return exportSteps(p,me)
   if (name === 'access') return access(p,me,args)
   if (name === 'register') {
-    const {agent,thread} = z.strictObject({agent:label,thread:label}).parse(args)
-    check(!p.agents.some(a => a.thread === thread),'Thread name already used')
+    const parsed = z.strictObject({agent:label,thread:label.optional()}).safeParse(args)
+    check(parsed.success,'Use letters, numbers, spaces, dots or dashes')
+    const {agent} = parsed.data, taken = name => p.agents.some(a => a.thread === name)
+    // Every token is its own worker, even when two share a name.
+    let thread = parsed.data.thread, n = 1
+    if (!thread) do thread = agent.toLowerCase().replaceAll(' ','-').slice(0,56)+'-'+n++; while (taken(thread))
+    check(!taken(thread),'Thread name already used')
     const token = randomBytes(32).toString('base64url')
     p.agents.push({person:me.person,agent,thread,digest:digest(token)})
     record(p,me,'registered thread',null,{agent,thread})

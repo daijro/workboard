@@ -247,9 +247,9 @@ function activity(list) {
     ${a.title?`<p>${esc(a.title)}</p>`:''}${a.text && a.action!=='import step'?`<p>${a.action==='note'?comment(a.text):esc(a.text)}</p>`:''}${a.tested?entries(handoff,a):''}</article>`) || '<p>Nothing yet</p>'
 }
 function agentsPage() {
-  main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> and give each thread its own token.</p>
+  main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> with a token from here. Create one for each agent that works at the same time. Two agents with the same token look like one and can take each other’s work.</p>
     ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread])}</small></span>${a.person===board.me.person?button('Revoke','revoke',a.thread):''}</div>`)}
-    ${form('register',field('agent','Agent name')+field('thread','Thread ID'),'Create token')}
+    ${form('register',field('agent','Name for this agent, like Claude or Reviewer'),'Create token')}
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
 }
 function render() {
@@ -416,7 +416,7 @@ async function action(name,args) {
   if (name==='register') main.querySelector('form')?.reset()
   board = await post('board',{})
   render()
-  if (result.token) return show('Thread token','<p>Shown once. Store it in your client’s secret manager.</p><code>'+esc(result.token)+'</code>')
+  if (result.token) return show('Token for '+args.agent,'<p>Shown once. Store it in your client’s secret manager.</p><code>'+esc(result.token)+'</code>')
   if (result.id && name!=='move') {
     if (name==='note' && dialog.querySelector('[name=text]')?.value===args.text) dialog.querySelector('[name=text]').value=''
     detail(result.id,dialog.dataset.mode==='detail' && focusId===result.id)

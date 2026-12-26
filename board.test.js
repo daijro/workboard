@@ -887,3 +887,18 @@ test('A backup is a complete copy, and only the last 14 stay',t=>{
   assert.equal(files.length,14)
   assert.equal(new DatabaseSync(folder+'/copies/'+files.at(-1),{readOnly:true}).prepare('SELECT count(*) n FROM projects').get().n,1)
 })
+
+test('A token needs only a name, and two agents never become one',()=>{
+  const p=example()
+  const threads=['Claude','Claude','Code Reviewer'].map(agent=>{human(p,mira,'register',{agent});return p.agents.at(-1).thread})
+  assert.deepEqual(threads,['claude-1','claude-2','code-reviewer-1'])
+  const [first,second]=p.agents.slice(-3).map(({person,agent,thread})=>({person,agent,thread}))
+  run(p,first,'claim',{id:1})
+  assert.throws(()=>run(p,second,'claim',{id:1}),/Already claimed/)
+  human(p,mira,'revoke',{thread:'claude-2'})
+  human(p,mira,'register',{agent:'Claude'})
+  assert.equal(p.agents.at(-1).thread,'claude-3')
+  assert.throws(()=>human(p,mira,'register',{agent:'<b>'}),/letters/)
+  human(p,mira,'register',{agent:'Akin',thread:'own-id'})
+  assert.throws(()=>human(p,mira,'register',{agent:'Akin',thread:'own-id'}),/already used/)
+})

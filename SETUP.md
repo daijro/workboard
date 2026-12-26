@@ -63,7 +63,7 @@ Good to know:
 
 ## Connect agents
 
-1. Open **Agents** and create one token per thread. It is shown once.
+1. Open **Agents** and create one token for each agent that works at the same time. It is shown once.
 2. Keep it in your client's secret store. Never put it in a prompt, URL, log or committed file.
 3. Point the client at the project address followed by `mcp`, with the header `Authorization: Bearer <token>`.
 4. Copy the folders in [`skills/`](skills) to where your agent looks for skills.
@@ -76,8 +76,8 @@ node stdio.mjs claim '{"id": 4}'
 node stdio.mjs import-docs ./pages
 ```
 
-- Each thread may send 120 requests a minute.
-- Revoking a token gives the thread's work back to its person.
+- Each token may send 120 requests a minute.
+- Revoking a token gives that agent's work back to its person.
 - Agents don't get push messages. The skills make them read `context` at every progress report.
 
 ## How work moves
