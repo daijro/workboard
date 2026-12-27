@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import { isIP } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
+import { createGzip } from 'node:zlib'
 import { chmodSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -116,6 +117,18 @@ export function openProjects(file,shared) {
   return {db,projects,brand,locked}
 }
 
+// Text goes out compressed, and in parts, so that a long page shows up before all of it has arrived.
+function reply(req,res,type,content) {
+  const body = Buffer.from(content), small = body.length < 1400 || !/^(text|application\/json|image\/svg)/.test(type)
+  res.setHeader('Content-Type',type)
+  if (small || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return res.end(body)
+  res.setHeader('Content-Encoding','gzip')
+  res.setHeader('Vary','Accept-Encoding')
+  const zip = createGzip({level:4})
+  zip.pipe(res)
+  zip.end(body)
+}
+
 const markdown=new MarkdownIt({html:false}).disable('image')
 markdown.validateLink=url=>/^https?:\/\//i.test(url)
 
@@ -136,6 +149,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
     return Object.assign(result,{local:!shared,access:keys ? 'cloudflare' : tailnet ? 'tailscale' : false,brand,version,sharedDocs:projects[path].sharedDocs === true})
   }
   const version = existsSync('VERSION') ? readFileSync('VERSION','utf8').trim() : undefined
+  // Scripts and styles have the release in their address, so browsers keep them until the next one.
+  const stamp = /^v\d+$/.test(version || '') ? version+'/' : ''
   const load = db.prepare('SELECT state FROM projects WHERE path=?')
   const save = db.prepare('UPDATE projects SET state=? WHERE path=?')
   const streams = new Set()
@@ -166,8 +181,17 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   // Imported pages belong to the person who imported them. Others only learn of a page once it is opened.
   // With sharedDocs the handbook belongs to all members alike.
   const common = path => projects[path].sharedDocs === true
-  const pagesFor = (path,p,me) => db.prepare('SELECT route, meta FROM pages WHERE path=?').all(path)
+  const pagesFor = (path,p,me) => db.prepare('SELECT route, meta, octet_length(html) AS size FROM pages WHERE path=?').all(path)
     .filter(row => common(path) || (p.pages?.person === me.person && cleared(p,me)) || p.pages?.open.includes(row.route))
+
+  // Decisions change now and then, but every docs page needs them. So each person's last version is kept.
+  const books = new Map()
+  function book(key,path,content) {
+    const source = JSON.stringify(content)
+    if (books.get(key)?.source !== source) books.set(key,{source,site:handbook(content,path,brand)})
+    const {site} = books.get(key)
+    return {...site,pages:[...site.pages],groups:[...site.groups]}
+  }
 
   const rates = new Map()
   const server = vite?.httpServer || createServer()
@@ -193,8 +217,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       const home = shared ? shared.home : '/orchard/skyline/'
       const short = home && (req.url === '/' || req.url.startsWith('/docs/'))
       const routePath = short ? home : home && req.url==='/mcp' ? home+'mcp' : req.url.split('?')[0]
-      const [,path,route] = routePath.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)((?:docs|kit)\/[\w./-]*|[a-z0-9.-]*)$/) || []
-      check(path && Object.hasOwn(projects,path))
+      const [,path,release,route] = routePath.match(/^(\/[a-z0-9-]+\/[a-z0-9-]+\/)(v\d+\/)?((?:docs|kit)\/[\w./-]*|[a-z0-9.-]*)$/) || []
+      check(path && Object.hasOwn(projects,path) && (!release || (route && Object.hasOwn(assets,route))))
       let subject, email, expires
       // Cloudflare checks this too. The board refuses anything without a valid pass, so a mistake there opens nothing.
       if (keys) {
@@ -232,12 +256,13 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         const [file,mime] = assets[route]
         const content = route ? readFileSync(file) : readFileSync(file,'utf8').replaceAll('Work Board',locked?'Work Board':brand)
           .replace('</title>',locked || brand==='Work Board'?'</title>':' - Work Board</title>')
+          .replace('href="style.css"',`href="${stamp}style.css"`).replace('src="app.js"',`src="${stamp}app.js"`)
           .replace('</head>',hasIcon?'<link rel="icon" href="icon">\n</head>':'</head>')
           .replace('Your name<input name="name"',locked?'Owner password<input type="password" name="password"':'Your name<input name="name"')
           .replace('autocomplete="name" maxlength="64"',locked?'autocomplete="current-password" maxlength="256"':'autocomplete="name" maxlength="64"')
-        // 3.5 MB of public library code. Everything else stays uncached.
-        if (route === 'mermaid.js') res.setHeader('Cache-Control','private, max-age=86400')
-        return res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'}).end(content)
+        // Only code, never anything from the board.
+        if (release && release === stamp) res.setHeader('Cache-Control','private, max-age=31536000, immutable')
+        return reply(req,res,mime+'; charset=utf-8',content)
       }
       const isMcp = route === 'mcp'
       if (isMcp) {
@@ -331,15 +356,15 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'}).end(readFileSync(route.slice(4)))
       }
       if (req.method === 'GET' && route.startsWith('docs/')) {
-        const {items,activity} = dispatch('board',{})
+        const {me,items,activity,docs,rows,open,drafts} = transact(path,p => {
+          const me = identity(p)
+          check(me && (!expires || expires > Date.now()))
+          return {...view(p,me),me,docs:human(p,me,'docs',{}),rows:pagesFor(path,p,me),open:!common(path) && p.pages?.person === me.person && p.pages.open}
+        })
         const decisions = activity.filter(a => ['decision','decision answered'].includes(a.action))
           .map(({id,title,text,at,actor}) => ({title:title || items.find(i => i.id === id).title,text,at,...actor}))
-        const site = handbook({name:projects[path].name,...dispatch('docs',{}),decisions},path,brand)
-        const {rows,open} = transact(path,p => {
-          const me = identity(p)
-          return {rows:pagesFor(path,p,me),open:!common(path) && p.pages?.person === me.person && p.pages.open}
-        })
-        const imported = navigation(rows.map(r => JSON.parse(r.meta)).sort((a,b) => a.order-b.order))
+        const site = book(path+me.person,path,{name:projects[path].name,...docs,decisions})
+        const imported = navigation(rows.map(r => ({...JSON.parse(r.meta),heavy:r.size > 1e6})).sort((a,b) => a.order-b.order))
         // The generated overview only stands in until the project has its own pages.
         if (imported.pages.length) {
           site.pages.shift()
@@ -349,7 +374,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           const extra = db.prepare('SELECT data FROM indexes WHERE path=?').get(path)
           const found = open || !extra ? extra?.data : JSON.stringify(JSON.parse(extra.data).filter(entry => rows.some(row => row.route === entry.url)))
           const data = [searchIndex(site),found].map(d => d?.slice(1,-1)).filter(Boolean).join(',')
-          return res.writeHead(200,{'Content-Type':'application/json'}).end('['+data+']')
+          return reply(req,res,'application/json','['+data+']')
         }
         const current = imported.pages.find(p => p.route === path+route)
         if (current && (open || common(path))) Object.assign(current,open ? {open:open.includes(current.route)} : {common:true},
@@ -364,7 +389,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           else imported.groups.push(own)
         }
         site.groups = imported.groups
-        return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page,path,brand,hasIcon))
+        return reply(req,res,'text/html; charset=utf-8',renderPage(site,page,{root:path,brand,hasIcon,stamp,person:me.person,drafts:drafts.length}))
       }
       if (req.method === 'GET' && route === 'events') {
         let last = JSON.stringify(dispatch('board',{}))
@@ -389,6 +414,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       const result = dispatch(payload.name,payload.args)
       if (payload.name === 'rename' && !locked)
         res.setHeader('Set-Cookie','member='+encodeURIComponent(result.person)+'; HttpOnly; SameSite=Strict; Path='+path+(hosted?'; Secure':''))
+      // A new token must not be compressed together with what others wrote.
+      if (payload.name === 'board') return reply(req,res,'application/json',JSON.stringify(result))
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
     } catch (e) {
       if (res.headersSent) return res.end()

@@ -256,7 +256,7 @@ test('A stdio-only client reaches the same project', async t => {
   assert.deepEqual(JSON.parse(response.content[0].text).me,scout)
 })
 
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { importDocs } from './docs/import.mjs'
 test('Repeatable scoped import, stable nested links, search and rollback', async t => {
@@ -1170,4 +1170,32 @@ test('The board waits while another program holds the database',async t=>{
 test('Decisions keep their line breaks in the docs',()=>{
   const site=handbook({name:'Skyline',docs:[],repos:{},decisions:[{title:'Two answers',text:'1. Yes\n2. *Later*',at:0,person:'Mira',agent:'Web'}]},'/orchard/skyline/')
   assert.match(JSON.stringify(site.pages.map(p=>p.html)),/1\. Yes<br>\\n2\. \*Later\*/)
+})
+
+test('Browsers keep scripts for one release, and nothing else',async t=>{
+  assert.ok(!existsSync('VERSION'))
+  writeFileSync('VERSION','v7\n')
+  const server=serve()
+  rmSync('VERSION')
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const url='http://127.0.0.1:'+server.address().port+'/orchard/skyline/', cookie='member=Mira'
+  const get=route=>fetch(url+route,{headers:{cookie,'accept-encoding':'gzip'}}), kept=r=>/immutable/.test(r.headers.get('cache-control')), packed=r=>r.headers.get('content-encoding')==='gzip'
+  const page=await (await get('docs/')).text()
+  for (const file of ['theme.js','docs.css','docs.js','docs-open.js']) assert.ok(page.includes('/orchard/skyline/v7/'+file),file)
+  assert.match(page,/<a href="\/orchard\/skyline\/docs\/" aria-current="page">.*Docs<\/a>.*href="\/orchard\/skyline\/#Activity"/s)
+  assert.match(await (await get('')).text(),/src="v7\/app\.js"/)
+  for (const file of ['app.js','docs.js','mermaid.js']) {
+    const now=await get('v7/'+file)
+    assert.ok(kept(now) && packed(now),file)
+    assert.match(now.headers.get('cache-control'),/^private/)
+    assert.equal(await now.text(),await (await get(file)).text())
+    // Another release's address answers too, but its answer is not kept.
+    for (const other of [file,'v6/'+file]) assert.ok(!kept(await get(other)),other)
+  }
+  for (const route of ['','docs/','docs/search.json','icon']) assert.ok(!kept(await get(route)),route)
+  for (const route of ['v7/','v7/docs/','v7/events','v7/action','v7/mcp','v7/icon','v7/kit/stdio.mjs']) assert.equal((await get(route)).status,400,route)
+  const act=(name,args={})=>fetch(url+'action',{method:'POST',headers:{cookie,'Content-Type':'application/json','accept-encoding':'gzip'},body:JSON.stringify({name,args})})
+  assert.ok(packed(await act('board')))
+  assert.ok(!packed(await act('register',{agent:'New',confidential:false})))
 })

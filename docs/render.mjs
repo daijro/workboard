@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js/lib/common';
-import { icon as sign } from '../icons.js';
+import { icon as sign, tabs } from '../icons.js';
 
 const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const esc = text => String(text).replace(/[&<>"]/g, character => ENTITIES[character]);
@@ -115,15 +115,16 @@ export function buildSite(files, { name, footer = '', base = './', outside }) {
   return { name, footer, pages, groups };
 }
 
-const searchBox = where => `<div class="search ${where}" role="search">
+const searchBox = `<div class="search" role="search">
   <input type="search" role="combobox" placeholder="Search docs" aria-label="Search the docs"
-    aria-expanded="false" aria-controls="hits-${where}" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+    aria-expanded="false" aria-controls="hits" aria-autocomplete="list" autocomplete="off" spellcheck="false">
   <kbd aria-hidden="true">/</kbd>
-  <div class="search-results" role="listbox" aria-label="Matching pages" id="hits-${where}" hidden></div>
+  <div class="search-results" role="listbox" aria-label="Matching pages" id="hits" hidden></div>
 </div>`;
 const icon = (name,root) => `<svg class="oct" aria-hidden="true"><use href="${root}docs-icons.svg#${esc(name)}"/></svg>`;
 
 function sidebar(groups, current, root) {
+  const link = page => `href="${page.route}"${page.heavy ? ' data-heavy' : ''}${page === current ? ' aria-current="page"' : ''}`
   function rows(items) {
     return items.map((item,i) => {
       const group = item.page.group
@@ -132,21 +133,22 @@ function sidebar(groups, current, root) {
     }).join('')
   }
   function row({ page, icon: iconName, children = [], folder }) {
-    const mark = iconName ? icon(iconName,root) : '', here = page === current ? ' aria-current="page"' : '';
-    if (!folder) return `<li><a href="${page.route}"${here}>${mark}${esc(page.label)}</a></li>`;
+    const mark = iconName ? icon(iconName,root) : '';
+    if (!folder) return `<li><a ${link(page)}>${mark}${esc(page.label)}</a></li>`;
     const open = current.file.startsWith(posix.dirname(page.file) + '/');
     return `<li><details data-section="${esc(page.label)}"${open ? ' open' : ''}>
-      <summary${here && ' class="here"'}><a href="${page.route}"${here}>${mark}${esc(page.label)}</a><span class="chev" aria-hidden="true"></span></summary>
+      <summary${page === current ? ' class="here"' : ''}><a ${link(page)}>${mark}${esc(page.label)}</a><span class="chev" aria-hidden="true"></span></summary>
       <ul>${rows(children)}</ul></details></li>`;
   }
   return groups.map(({ group, items }) => `${group ? `<p>${esc(group)}</p>` : ''}<ul>${items.map(row).join('')}</ul>`).join('');
 }
 
-export function renderPage(site, page, root, brand, hasIcon) {
+export function renderPage(site, page, {root, brand, hasIcon, stamp = '', person = '', drafts = 0}) {
+  const code = root + stamp
   // Everything below a "## Engineering reference" heading folds away: one page for both reading levels.
   const split = page.headings.findIndex(heading => heading.id === 'engineering-reference');
   let body = page.html;
-  if (page.repo) body = body.replace(/<h1 [^>]+>.*?<\/h1>/, title => `<div class="repo-heading">${title}<a class="repo-link" href="https://github.com/${page.repo}" target="_blank" rel="noopener noreferrer" aria-label="GitHub · ${esc(page.title)} (opens in a new tab)">${icon('mark-github',root)}GitHub</a></div>`);
+  if (page.repo) body = body.replace(/<h1 [^>]+>.*?<\/h1>/, title => `<div class="repo-heading">${title}<a class="repo-link" href="https://github.com/${page.repo}" target="_blank" rel="noopener noreferrer" aria-label="GitHub · ${esc(page.title)} (opens in a new tab)">${icon('mark-github',code)}GitHub</a></div>`);
   if (split !== -1) body = body.replace(/<h2 id="engineering-reference">.*?<\/h2>/,
     '<details class="reference" id="engineering-reference"><summary>Engineering reference</summary><div class="prose">') + '</div></details>';
   const toc = page.headings.map(({ id, level, text }, index) =>
@@ -161,26 +163,27 @@ export function renderPage(site, page, root, brand, hasIcon) {
   <meta name="color-scheme" content="dark light">
   <style>html{background:#000}html[data-theme="light"]{background:#fff}</style>
   <meta name="robots" content="noindex">
-  <script src="${root}theme.js"></script>
-  <link rel="stylesheet" href="${root}docs.css">${hasIcon ? `\n  <link rel="icon" href="${root}icon">` : ''}
-  <script type="module" src="${root}docs.js"></script>
+  <script src="${code}theme.js"></script>
+  <link rel="stylesheet" href="${code}docs.css">${hasIcon ? `\n  <link rel="icon" href="${root}icon">` : ''}
+  <script type="module" src="${code}docs.js"></script>
+  <link rel="modulepreload" href="${code}diagrams.js"><link rel="modulepreload" href="${code}icons.js">${/class="drawing"/.test(body) ? `
+  <link rel="preload" as="script" href="${code}mermaid.js">` : ''}
   <title>${esc(page.title)} · ${esc(site.name)}</title>
 ${page.description ? `  <meta name="description" content="${esc(page.description)}">\n` : ''}</head>
 <body class="docs">
 <a class="skip" href="#content">Skip to content</a>
 <header class="nav">
-  <a class="brand" href="${root}" title="Back to the board"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>${esc(brand)}</a>
-  <a href="${root}#Docs">Drafts</a>
-  <button id="theme" type="button">${icon('sun',root)}${icon('moon',root)}<span>Theme</span></button>
+  <div><a class="brand" href="${root}">${esc(brand)}</a>${site.name === brand ? '' : `<span>${esc(site.name)}</span>`}</div>
+  <nav aria-label="Project">${Object.entries(tabs).map(([name, mark]) => `<a href="${root}${name === 'Docs' ? 'docs/" aria-current="page' : name === 'Board' ? '' : '#' + name}">${sign(mark)}${name}</a>`).join('')}</nav>
+  <div><button id="theme" type="button">${icon('sun',code)}${icon('moon',code)}</button>${person ? `<a class="member" href="${root}#account" title="Change your name or sign out">${sign('circle-user')}${esc(person)}</a>` : ''}</div>
 </header>
-${searchBox('in-bar')}
 <div class="docs-shell">
   <div class="docs-bar">
     <button class="nav-toggle" type="button" aria-controls="sidenav" aria-expanded="false">${sign('menu')}Docs menu</button>
     <label class="section-picker" hidden>On this page<select aria-label="On this page"></select></label>
   </div>
-  <nav class="sidenav" id="sidenav" aria-label="Documentation">${searchBox('in-menu')}${sidebar(site.groups, page, root)}</nav>
-  <script src="${root}docs-open.js"></script>
+  <nav class="sidenav" id="sidenav" aria-label="Documentation">${searchBox}${sidebar(site.groups, page, code)}<ul><li><a href="${root}#Docs">${sign('pencil')}${drafts ? `Drafts (${drafts})` : 'Drafts'}</a></li></ul></nav>
+  <script src="${code}docs-open.js"></script>
   <main id="content">
     <article class="prose">
 ${page.open === undefined && !page.common ? '' : `<p class="who" data-route="${esc(page.route)}">${page.common ? 'Everyone on this project can read and edit this page.' : page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'}

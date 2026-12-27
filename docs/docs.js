@@ -1,10 +1,11 @@
 import { renderDiagrams } from './diagrams.js';
 import { icon } from './icons.js';
 
+const root = document.querySelector('.brand').href;
 const theme = document.querySelector('#theme');
 function showTheme() {
-  theme.querySelector('span').textContent = document.documentElement.dataset.theme === 'dark' ? 'Light' : 'Dark';
-  theme.setAttribute('aria-label', 'Switch to ' + theme.textContent.toLowerCase() + ' mode');
+  theme.title = 'Switch to ' + (document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') + ' mode';
+  theme.setAttribute('aria-label', theme.title);
 }
 theme.addEventListener('click', () => {
   const value = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -54,9 +55,9 @@ document.addEventListener('click', async (event) => {
 });
 for (const section of $$('.sidenav details')) section.addEventListener('toggle', () => {
   try {
-    const saved = JSON.parse(localStorage.getItem(import.meta.url+'-open') || '{}');
+    const saved = JSON.parse(localStorage.getItem(root+'docs-open') || '{}');
     saved[section.dataset.section] = section.open;
-    localStorage.setItem(import.meta.url+'-open', JSON.stringify(saved));
+    localStorage.setItem(root+'docs-open', JSON.stringify(saved));
   } catch {  }
 });
 
@@ -98,8 +99,9 @@ picker.addEventListener('change', () => {
 let links, headings, activeHeading;
 const mark = () => {
   let current;
+  const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 10;
   for (const heading of headings) {
-    const distance = heading.getBoundingClientRect().top - 134;
+    const distance = heading.getBoundingClientRect().top - top;
     if (distance > 0 && distance > parseFloat(getComputedStyle(heading).scrollMarginTop)) break;
     current = heading;
   }
@@ -169,7 +171,7 @@ function filterTables() {
 const main = document.querySelector('main'), toc = document.querySelector('.toc');
 
 const act = async (name, args) => {
-  const response = await fetch(new URL('action', import.meta.url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const response = await fetch(root + 'action', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, args }) }).catch(() => { throw Error('Not connected. Copy your text, then reload to sign in again.'); });
   if (!response.ok) throw Error(await response.text() || 'Sign in again');
   return response.json();
@@ -245,7 +247,7 @@ const docsLink = (target) => {
   const link = target.closest?.('.docs-shell a[href], .search a[href]');
   if (!link || link.target || link.hasAttribute('download')) return null;
   const url = new URL(link.href);
-  return url.origin === location.origin && url.pathname.startsWith(new URL('./docs/', import.meta.url).pathname) ? url : null;
+  return url.origin === location.origin && url.pathname.startsWith(new URL('docs/', root).pathname) ? url : null;
 };
 let shown = pathOf(location), turn = 0;
 // Cache the original markup before enhancing it with filters and diagrams.
@@ -310,13 +312,17 @@ addEventListener('scroll', () => {
   clearTimeout(settled);
   settled = setTimeout(() => history.replaceState({ ...history.state, scrollPosition: scrollY }, ''), 150);
 }, { passive: true });
+// Loads a page ahead once the pointer rests on its link. Very long pages wait for the click.
+const heavy = new Set($$('[data-heavy]', sidenav).map(pathOf));
+let resting;
 for (const type of ['pointerover', 'focusin']) document.addEventListener(type, (event) => {
+  clearTimeout(resting);
   const url = docsLink(event.target);
-  if (url && pathOf(url) !== shown) fetchPage(url).catch(() => {});
+  if (url && pathOf(url) !== shown && !heavy.has(pathOf(url))) resting = setTimeout(() => fetchPage(url).catch(() => {}), 60);
 });
 
 let index;
-const load = () => (index ??= fetch(new URL('./docs/search.json',import.meta.url)).then(response => response.json()).catch(() => {
+const load = () => (index ??= fetch(root + 'docs/search.json').then(response => response.json()).catch(() => {
   index = undefined;
   return null;
 }));
@@ -417,7 +423,6 @@ for (const box of $$('.search')) {
 document.addEventListener('keydown', (event) => {
   if (event.key !== '/' || event.ctrlKey || event.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
   event.preventDefault();
-  const phone = matchMedia('(max-width: 1000px)').matches;
-  if (phone) pages(true);
-  document.querySelector(phone ? '.search.in-menu input' : '.search.in-bar input').focus();
+  if (matchMedia('(max-width: 1000px)').matches) pages(true);
+  document.querySelector('.search input').focus();
 });

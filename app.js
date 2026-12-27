@@ -1,6 +1,6 @@
 import Muuri from './muuri.js'
 import { state, lane, stages, colors, waiting, prerequisites, rebuildGraph } from './graph.js'
-import { appIcon, icon } from './icons.js'
+import { appIcon, icon, tabs as tabIcons } from './icons.js'
 // Muuri's default packer uses a blob worker, which our content security policy refuses.
 Muuri.defaultPacker = new Muuri.Packer()
 const $ = selector => document.querySelector(selector)
@@ -8,7 +8,7 @@ const main = $('main'), dialog = $('dialog')
 const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const all = (list,fn) => list.map(fn).join('')
 const split = value => value.split(',').map(s => s.trim()).filter(Boolean)
-const tabs = ['Board','Dependencies','Docs','Activity','Agents','Guide']
+const tabs = Object.keys(tabIcons)
 const handoff = {done:'What’s done',left:'What’s left',tested:'How it was tested',risks:'Risks',branchOrPR:'Branch or PR',next:'Next step'}
 const item = id => board.items.find(i => i.id === Number(id))
 const who = a => (a.agent==='Web' ? [a.person] : [a.person,a.agent,a.thread]).map(esc).join(' · ')
@@ -17,8 +17,7 @@ const when = time => new Date(time).toLocaleString([], {month:'short',day:'numer
 // One icon per action, for its button and for the form behind it.
 const glyphs={new:'plus',part:'plus',draft:'plus',create_task:'plus',register:'plus',claim:'hand',progress:'send',finish:'check',edit_task:'check',rename:'check',publish:'check',apply:'check',draft_docs:'check',
   handoff:'arrow-right-left',hold:'pause',move:'ban',release:'globe',edit:'pencil',answer:'reply',note:'message-square',remove:'x',revoke:'ban','remove-item':'trash-2',discard:'trash-2',reserve:'user-check',access:'user-plus',
-  title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',private:'lock',view:'square-kanban',steps:'list',guide:'compass',
-  Board:'square-kanban',Dependencies:'workflow',Docs:'book-open',Activity:'activity',Agents:'bot',Guide:'compass'}
+  title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',private:'lock',view:'square-kanban',steps:'list',guide:'compass',...tabIcons}
 const glyph = action => glyphs[action] ? icon(glyphs[action]) : ''
 const button = (label,action,id='',cls='',sign=glyph(action)) => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${/ref|line/.test(cls)?'':sign}${esc(label)}</button>`
 const field = (name,label,value='',type='text',extra='required') => `<label>${esc(label)}${type==='area'
@@ -115,6 +114,7 @@ async function post(name,args) {
 
 function showLogin() {
   stream?.close()
+  saved('person',null)
   search=tag=''
   $('#login').reset()
   board = null
@@ -135,11 +135,13 @@ async function connect() {
   if (/^docs\/[\w./-]*$/.test(next) && !next.includes('..')) return location.replace(next+location.hash)
   $('#signin').hidden=true
   $('#workspace').hidden=false
+  saved('person',board.me.person)
   $('#project').textContent=board.name===board.brand ? '' : board.name
   $('header strong').textContent=board.brand
   document.title=(board.brand==='Work Board' ? board.name : board.brand)+' - Work Board'
   render()
   if (/^#\d+$/.test(location.hash)) find(Number(location.hash.slice(1)))
+  if (location.hash==='#account') $('#member').click()
   window.requestIdleCallback?.(()=>import('./diagrams.js').then(d=>d.loadMermaid()).catch(()=>{}))
   stream = new EventSource('events')
   stream.onerror = () => {
@@ -399,13 +401,16 @@ function agentsPage() {
       '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, hide it</option><option value="yes">Yes</option></select></label>','Create token')}
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
 }
+function topBar(person) {
+  $('#member').innerHTML=icon('circle-user')+esc(person)
+  $('nav').innerHTML=all(tabs,t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${glyph(t)}${t}</button>`)
+}
 function render() {
   if (dragging) return
   const agentDraft=main.querySelector('form[data-action=register]')
   const active=document.activeElement
   const cursor=active.selectionStart
-  $('#member').innerHTML=icon('circle-user')+esc(board.me.person)
-  $('nav').innerHTML=all(tabs,t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${glyph(t)}${t}</button>`)
+  topBar(board.me.person)
   if (tab==='Board') boardPage()
   if (tab==='Activity') main.innerHTML='<div class="reading"><h1>Activity</h1>'+activity(board.activity)+'</div>'
   if (tab==='Agents') {
@@ -708,6 +713,11 @@ document.addEventListener('click',async event=>{
     if (cmd==='claim') await action(cmd,{id})
   } catch(e) {toast(e.message)}
 })
+// Someone who was here before sees the bar at once, while the board loads.
+if (saved('person')) {
+  $('#workspace').hidden=false
+  topBar(saved('person'))
+}
 connect()
 
 async function preview(file) {
