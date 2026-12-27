@@ -77,7 +77,7 @@ const skills = createHash('sha256').update(kit.filter(file => file.startsWith('s
 
 export function openProjects(file,shared) {
   const locked = shared?.locked === true
-  const db = new DatabaseSync(file)
+  const db = new DatabaseSync(file,{timeout:5000})
   db.exec('CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, state TEXT NOT NULL)')
   db.exec('CREATE TABLE IF NOT EXISTS pages (path TEXT, route TEXT, meta TEXT, html TEXT, body TEXT, PRIMARY KEY(path,route)); CREATE TABLE IF NOT EXISTS versions (path TEXT, route TEXT, n INTEGER, at INTEGER, actor TEXT, note TEXT, body TEXT, PRIMARY KEY(path,route,n)); CREATE TABLE IF NOT EXISTS indexes (path TEXT PRIMARY KEY, data TEXT)')
   const brand = shared?.brand || 'Work Board'
@@ -397,7 +397,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   if (vite) vite.middlewares.use(handle)
   else server.on('request',handle)
   const sweep = setInterval(() => {
-    for (const path of Object.keys(projects)) transact(path, () => {})
+    // Another program, like a backup, may hold the database for a moment. The next round catches up.
+    try { for (const path of Object.keys(projects)) transact(path, () => {}) } catch(e) { console.error('Skipped a round. '+e.message) }
     for (const {res,expires,cookie} of streams) {
       if ((locked && !login.valid(cookie)) || (expires && Date.now() >= expires)) res.end()
       else res.write(': keepalive\n\n')

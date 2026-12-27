@@ -1143,3 +1143,14 @@ test('Skills on a computer follow the board, and nothing but skills',async t=>{
   assert.equal(JSON.parse(await call('inbox','{}')).unread.length,1)
   assert.match(await call('skills'),/Name the folder/)
 })
+
+test('The board waits while another program holds the database',async t=>{
+  const folder=mkdtempSync('./.import-'), file=folder+'/project.sqlite', server=serve({file}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  const {spawn}=await import('node:child_process')
+  const other=spawn(process.execPath,['-e',`const db=new (require('node:sqlite').DatabaseSync)(process.argv[1]);db.exec('BEGIN IMMEDIATE');console.log('locked');setTimeout(()=>db.exec('COMMIT'),600)`,file])
+  t.after(()=>{other.kill();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
+  await new Promise(resolve=>other.stdout.once('data',resolve))
+  const res=await fetch('http://127.0.0.1:'+server.address().port+'/orchard/skyline/action',{method:'POST',headers:{cookie:'member=Mira','Content-Type':'application/json'},body:JSON.stringify({name:'note',args:{id:1,text:'Still here'}})})
+  assert.equal(res.status,200)
+})
