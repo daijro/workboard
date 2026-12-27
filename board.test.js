@@ -1103,6 +1103,14 @@ test('Agents can show who works on an item, and it changes nothing else',()=>{
   human(p,june,'finish',{id,tested:'ok'})
   assert.equal(p.items[id-1].workers,undefined)
   assert.deepEqual(view(p,june).faces,[])
+  const open=human(p,june,'create_task',work).id, step=human(p,june,'create_task',{...work,parent:open,confidential:true}).id
+  human(p,june,'clearance',{thread:scout.thread,confidential:true})
+  human(p,june,'claim',{id:step})
+  run(p,{...scout,person:'June'},'workers',{id:step,agents:[{name:'Zebra',thread:'Giraffe chat',picture}]})
+  assert.match(JSON.stringify(view(p,june)),/Giraffe chat/)
+  assert.ok(view(p,leon).items.some(i=>i.id===open))
+  assert.doesNotMatch(JSON.stringify(view(p,leon)),/Zebra|Giraffe/)
+  assert.deepEqual(view(p,leon).faces,[])
 })
 
 test('Skills on a computer follow the board, and nothing but skills',async t=>{
