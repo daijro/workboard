@@ -63,11 +63,30 @@ const facts = list => esc(list.filter(Boolean).join(' · '))
 // Sits behind a title. The words are there for a mouse and for screen readers.
 const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('lock')}</span>` : ''
 const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
-// A reason may say "step 26". Add that step's title, so it can be read on its own.
-const named = text => esc(text).replace(/\bstep (\d+)\b/gi,(raw,n)=>{
-  const step=board.items.find(i=>i.number===n)
-  return step ? `${raw}, ${esc(step.title)}` : raw
-})
+// Leads to another item: its main task opens, scrolled to the step.
+const ref = (i,label=i.title) => `<a class="ref" href="#${i.id}" data-do="find" data-id="${i.id}" title="${esc(i.number?'Step '+i.number:'#'+i.id)}${label===i.title?'':' · '+esc(i.title)}">${esc(label)}</a>`
+const quoted = i => '“'+esc(i.title)+'”'
+// Texts say "step 26", "steps 5 to 9" or "#26". Nobody knows those by heart, so show the title. Takes escaped text. "web #26" means a pull request.
+function refs(text,show=ref) {
+  const step=n=>board.items.find(i=>i.number===n)
+  return text.replace(/\bsteps (\d+(?:(?:, | and | or | to )\d+)+)|\bstep (\d+)\b|(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/gi,(raw,many,one,before,id)=>{
+    if (many) return show===ref ? 'steps '+many.replace(/\d+/g,n=>step(n)?ref(step(n),n):n) : raw
+    if (one) return step(one) ? show(step(one)) : raw
+    const other=before && (/[-./]|^(PR|pull|request|issue|issues)$/i.test(before) || Object.keys(board.repos).some(repo=>repo.toLowerCase()===before.toLowerCase()))
+    return item(Number(id)) && !other ? (before?before+' ':'')+show(item(Number(id))) : raw
+  })
+}
+// The same for finished HTML. Links and code stay as they are.
+const refsIn = html => html.replace(/<(a|code|pre)\b[\s\S]*?<\/\1>|<[^>]+>|[^<]+/g,part=>part[0]==='<' ? part : refs(part))
+const plain = text => refs(esc(text),quoted)
+const titled = (i,name) => {
+  const other=[...i.blockers,...(item(i.parent)?.blockers||[])].map(item).find(b=>b?.title===name)
+  return other ? ref(other) : esc(name)
+}
+function blocked(i) {
+  const names=prerequisites(i.blockedBy)
+  return [refs(esc(waiting(i.blockedBy.filter(b=>!names.includes(b))))),names.length && 'Waiting on '+names.map(n=>titled(i,n)).join(', ')].filter(Boolean).join('. ')
+}
 const saved = (key,value) => {
   try {
     if (value===undefined) return JSON.parse(localStorage.getItem(key))
@@ -119,6 +138,7 @@ async function connect() {
   $('#project').textContent=board.name===board.brand ? '' : board.name
   $('header strong').textContent=document.title=board.brand
   render()
+  if (/^#\d+$/.test(location.hash)) find(Number(location.hash.slice(1)))
   window.requestIdleCallback?.(()=>import('./diagrams.js').then(d=>d.loadMermaid()).catch(()=>{}))
   stream = new EventSource('events')
   stream.onerror = () => {
@@ -130,9 +150,11 @@ async function connect() {
     setTimeout(()=>post('board',{}).then(connect,()=>$('#status').textContent='Reload to sign in again'),5000)
   }
   stream.onmessage = event => {
+    const same = JSON.stringify(board)===event.data
     board = JSON.parse(event.data)
     $('#status').textContent='Live'
     $('#status').className=''
+    if (same) return
     render()
     if (dialog.open && focusId && !dragging) {
       if (!item(focusId)) dialog.close()
@@ -195,7 +217,7 @@ function tile(i) {
       const n=list.filter(c=>lane(c)===s).length
       return n && n+' '+s.toLowerCase()
     })])}</small>`:''}
-    ${i.blockedBy.length && i.stage!=='Done'?`<span class="why ${lane(i)==='Blocked'?'bad':''}">${named(waiting(i.blockedBy))}</span>`:''}
+    ${i.blockedBy.length && i.stage!=='Done'?`<span class="why ${lane(i)==='Blocked'?'bad':''}">${plain(waiting(i.blockedBy))}</span>`:''}
     ${questions.length?`<span class="why warn">Needs ${esc([...new Set(questions.map(c=>c.decisionFor===board.me.person?'you':c.decisionFor))].join(', '))}</span>`:''}
     ${overlap.length?`<span class="why warn">Overlaps ${esc(overlap.map(w=>w.title).join(', '))}</span>`:''}
     ${i.tags.length||i.points?`<span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}<small>${points(i)}</small></span>`:''}
@@ -265,19 +287,15 @@ function boardPage() {
 }
 
 function entries(labels,values) {
-  return '<dl>'+all(Object.entries(labels),([k,label])=>values[k]?`<dt>${esc(label)}</dt><dd>${esc(values[k])}</dd>`:'')+'</dl>'
+  return '<dl>'+all(Object.entries(labels),([k,label])=>values[k]?`<dt>${esc(label)}</dt><dd>${refs(esc(values[k]))}</dd>`:'')+'</dl>'
 }
-const asks = i => (i.decision.includes('\n')?'\n':' · ')+esc(i.decision)
-function comment(text) {
-  return esc(text).replace(/(^|\s)#([1-9]\d*)\b/g,(raw,space,id)=>
-    item(id) ? space+button('#'+id+' '+item(id).title,'open',id,'ref') : raw)
-}
+const asks = i => (i.decision.includes('\n')?'\n':' · ')+refs(esc(i.decision))
 function activity(list) {
   return all(list.toReversed(),a=>`<article class="entry"><div class="spread"><span><b>${esc(a.action.replaceAll('_',' '))}</b>
     ${item(a.id) && a.id!==focusId?button(item(a.id).title,'open',a.id,'link'):''}</span><small>${who(a.actor)} · ${when(a.at)}</small></div>
     ${a.thread||a.person?`<p>${facts([a.person,a.thread])}</p>`:''}
     ${a.changed?'<p>'+esc(a.changed.join(', '))+'</p>':''}
-    ${a.title?`<p>${esc(a.title)}</p>`:''}${a.text && a.action!=='import step'?`<p>${a.action==='note'?comment(a.text):esc(a.text)}</p>`:''}${a.tested?entries(handoff,a):''}</article>`) || '<p>Nothing yet</p>'
+    ${a.title?`<p>${esc(a.title)}</p>`:''}${a.text && a.action!=='import step'?`<p>${refs(esc(a.text))}</p>`:''}${a.tested?entries(handoff,a):''}</article>`) || '<p>Nothing yet</p>'
 }
 const skills = {
   'work-claim':'Every agent needs this one. How to claim, report, comment and finish.',
@@ -414,7 +432,7 @@ async function graph() {
   const source=rebuildGraph(board).mermaid
   if (!$('#graph')) main.innerHTML='<h1>Dependencies</h1><p>An arrow points from what comes first to what waits for it.</p><div class="row zoom"></div><div class="prose" id="graph"><div class="drawing"></div></div><section id="stuck"></section>'
   const stuck=board.items.filter(i=>i.blockedBy.length && i.stage!=='Done')
-  $('#stuck').innerHTML=stuck.length ? '<h2>Waiting</h2>'+all(stuck,i=>`<button class="line" data-do="open" data-id="${i.id}"><span>${esc(i.title)}<small>${named(waiting(i.blockedBy))}</small></span></button>`) : ''
+  $('#stuck').innerHTML=stuck.length ? '<h2>Waiting</h2>'+all(stuck,i=>`<button class="line" data-do="open" data-id="${i.id}"><span>${esc(i.title)}<small>${plain(waiting(i.blockedBy))}</small></span></button>`) : ''
   const container=$('#graph'), drawing=container.firstElementChild
   if (drawing.dataset.source===source) return
   drawing.dataset.source=source
@@ -463,8 +481,8 @@ function stepRow(c) {
   return `<li class="step" data-do="open" data-id="${c.id}" style="--tone:${colors[state(c)]}">
     <span class="dot" role="img" aria-label="${esc(state(c))}">${mark(marks[state(c)])}</span>
     <div><button data-do="open" data-id="${c.id}">${esc(c.title)}${lock(c)}</button>
-      <div class="note">${why?named(why):c.progressHtml || c.contextHtml || ''}</div></div>
-    <small><span class="who">${esc(claim(c))}${faces(c)}</span>${waits.length?`<span class="waits">${mark(clock)} Waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}</small></li>`
+      <div class="note">${why?refs(esc(why)):refsIn(c.progressHtml || c.contextHtml || '')}</div></div>
+    <small><span class="who">${esc(claim(c))}${faces(c)}</span>${waits.length?`<span class="waits">${mark(clock)} Waiting on ${waits.slice(0,2).map(n=>titled(c,n)).join(', ')+(waits.length>2?` and ${waits.length-2} more`:'')}</span>`:''}</small></li>`
 }
 function detail(id,refresh=false) {
   const i=item(id)
@@ -487,14 +505,14 @@ function detail(id,refresh=false) {
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
     ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span title="${signed(a)}">${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
     ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('chevron-left')}${esc(item(i.parent).title)}</button>`:''}
-    ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
-    ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
+    ${i.contextHtml?`<div class="prose">${refsIn(i.contextHtml)}</div>`:''}
+    ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${blocked(i)}</p>`:''}
     ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)}${asks(i)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
     ${all(i.warnings.filter(w=>i.stage!=='Done' && !list.some(c=>c.id===w.id)),w=>`<p class="notice warn">Touches ${esc(w.paths.join(', '))}, like ${button(w.title,'open',w.id,'ref')}</p>`)}
     ${list.length?`<ol class="steps">${all(list,stepRow)}</ol>`:''}
-    ${i.progressHtml?`<h2>Progress</h2><div class="prose">${i.progressHtml}</div>`:''}
+    ${i.progressHtml?`<h2>Progress</h2><div class="prose">${refsIn(i.progressHtml)}</div>`:''}
     ${hand?'<h2>Handoff</h2>'+entries(handoff,hand):''}
-    ${i.doneWhen?`<h2>Done when</h2><p>${esc(i.doneWhen)}</p>`:''}
+    ${i.doneWhen?`<h2>Done when</h2><p>${refs(esc(i.doneWhen))}</p>`:''}
     ${i.issues.length||i.links?.length||i.tags.length?`<div class="row">${all(i.issues,issueLink)}${all(i.links||[],l=>`<a rel="noreferrer" href="${esc(l.url)}">${esc(l.title)}</a>`)}${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</div>`:''}
     ${pages.length?`<h2>Docs</h2>${all(pages,docLink)}`:''}
     <div class="row actions">
@@ -526,6 +544,18 @@ function detail(id,refresh=false) {
     if (typing) dialog.querySelector('[name=text]').focus()
     dialog.scrollTop=scroll
   }
+}
+
+function find(id) {
+  const i=item(id), home=i && item(i.parent)
+  if (!i || !home) return i && detail(id)
+  if (!dialog.open || dialog.dataset.mode!=='detail' || focusId!==home.id) detail(home.id)
+  const row=dialog.querySelector(`.step[data-id="${id}"]`)
+  row.scrollIntoView({block:'center',behavior:reduced?'smooth':'instant'})
+  row.querySelector('button').focus({preventScroll:true})
+  row.classList.remove('found')
+  row.offsetWidth
+  row.classList.add('found')
 }
 
 function editor(i={},parent) {
@@ -592,9 +622,11 @@ dialog.onclose=()=>{
   dialog.replaceChildren()
   focusId=null
 }
+const newTab = event => event.target.closest('a') && (event.ctrlKey || event.metaKey || event.shiftKey)
 document.addEventListener('click',async event=>{
   const el=event.target.closest('[data-do]')
-  if (!el || justDragged || event.target.closest('.step a')) return
+  if (!el || justDragged || event.target.closest('.step a:not(.ref)')) return
+  if (newTab(event)) return
   const {do:cmd,id:key}=el.dataset, id=Number(key)
   try {
     if (cmd==='tab') {
@@ -631,6 +663,10 @@ document.addEventListener('click',async event=>{
       (board.access==='tailscale'?'':'<div class="row actions">'+button(board.local?'Switch person':'Sign out','logout')+'</div>'))
     if (cmd==='close') return dialog.close()
     if (cmd==='open') return detail(id)
+    if (cmd==='find') {
+      event.preventDefault()
+      return find(id)
+    }
     if (cmd==='new') return editor()
     if (cmd==='part') return editor({},item(id))
     if (cmd==='edit') return editor(item(id))
