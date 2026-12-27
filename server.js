@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it'
 import { databaseFile } from './storage.js'
 import { createServer, request } from 'node:http'
 import { createHash } from 'node:crypto'
+import { extname } from 'node:path'
 import { isIP } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -51,6 +52,7 @@ const assets = {
   ...Object.fromEntries(['docs.js','theme.js','docs-open.js','diagrams.js'].map(file => [file,['docs/'+file,'text/javascript']])),
   '': ['index.html','text/html'],
   'graph.js':['graph.js','text/javascript'],
+  'icons.js':['icons.js','text/javascript'],
   'muuri.js':['node_modules/muuri/dist/muuri.module.js','text/javascript'],
   'app.js': ['app.js','text/javascript'],
   'style.css': ['style.css','text/css'],
@@ -119,6 +121,10 @@ markdown.validateLink=url=>/^https?:\/\//i.test(url)
 
 export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLogin}={}) {
   const {db,projects,brand,locked}=openProjects(file,shared)
+  const iconType = shared?.icon && {'.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.webp':'image/webp'}[extname(shared.icon).toLowerCase()]
+  // A missing picture is no reason for a board to stay down.
+  const hasIcon = Boolean(iconType) && existsSync(shared.icon)
+  if (shared?.icon && !hasIcon) console.error('No icon in the browser tab. It must be an existing .svg, .png, .ico or .webp file: '+shared.icon)
   const login=locked && lockedLogin(db)
   const hosted = shared && !locked, tailnet = hosted && shared.tailscale
   const keys = hosted && !tailnet && (accessKeys || createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer)))
@@ -216,14 +222,16 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       }
       if (short) return res.writeHead(302,{Location:home+req.url.slice(1)}).end()
       const cookie = decodeURIComponent(req.headers.cookie?.match(/(?:^|; *)member=([^;]+)/)?.[1] || '')
-      if (locked && !['','app.js','graph.js','muuri.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
+      if (locked && !['','app.js','icon','icons.js','graph.js','muuri.js','style.css','sora.woff2','login','mcp'].includes(route) && !login.valid(cookie)) {
         if (route.startsWith('docs/') && req.headers.accept?.includes('text/html'))
           return res.writeHead(302,{Location:path+'?next='+encodeURIComponent(route)}).end()
         return res.writeHead(401).end()
       }
+      if (route === 'icon' && hasIcon) return res.writeHead(200,{'Content-Type':iconType}).end(readFileSync(shared.icon))
       if (Object.hasOwn(assets,route)) {
         const [file,mime] = assets[route]
         const content = route ? readFileSync(file) : readFileSync(file,'utf8').replaceAll('Work Board',locked?'Work Board':brand)
+          .replace('</head>',hasIcon?'<link rel="icon" href="icon">\n</head>':'</head>')
           .replace('Your name<input name="name"',locked?'Owner password<input type="password" name="password"':'Your name<input name="name"')
           .replace('autocomplete="name" maxlength="64"',locked?'autocomplete="current-password" maxlength="256"':'autocomplete="name" maxlength="64"')
         // 3.5 MB of public library code. Everything else stays uncached.
@@ -276,8 +284,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         const me = identity(p)
         check(me && (!expires || expires > Date.now()))
         const result = perform(p,me,name,args)
-        // A program may fetch the kit for the agent, who would then never see the news.
-        return isMcp && !['inbox','kit'].includes(name) ? withNews(p,me,result) : result
+        // A program may fetch the skills for the agent, who would then never see the news.
+        return isMcp && !['inbox','skills'].includes(name) ? withNews(p,me,result) : result
       })
       const perform = (p,me,name,args) => {
         if (['read_doc','edit_doc'].includes(name)) {
@@ -286,9 +294,12 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           check(pagesFor(path,p,me).some(page => page.route === args.route))
           return name === 'edit_doc' ? editDoc(db,path,p,me,parsed.data,common(path)) : readDoc(db,path,parsed.data,isMcp ? 16000 : editable)
         }
+        if (isMcp && name === 'skills') {
+          seat(p,me).skills = skills
+          return {skills:readdirSync('skills').map(name => ({name,text:readFileSync('skills/'+name+'/SKILL.md','utf8')}))}
+        }
         if (isMcp && name === 'kit') {
           check(!args.file || kit.includes(args.file),'Not in the kit')
-          if (!args.file) seat(p,me).skills = skills
           return args.file ? {file:args.file,text:readFileSync(args.file,'utf8')} : {files:kit}
         }
         if (isMcp && name === 'import_docs') {
@@ -300,7 +311,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         }
         if (isMcp) {
           const result = run(p,me,name,args), has = seat(p,me).skills
-          if (name === 'inbox' && has && has !== skills) result.skills = 'The board has newer skills. Run node stdio.mjs skills <your skills folder>, or call kit and save each one again. Then read work-claim again'
+          if (name === 'inbox' && has && has !== skills) result.skills = 'The board has newer skills. Call skills and save each one again, or run node stdio.mjs skills <your skills folder>. Then read work-claim again'
           if (name === 'docs') result.pages = pagesFor(path,p,me).map(({route,meta}) => ({route,title:JSON.parse(meta).title}))
           return result
         }
@@ -352,7 +363,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           else imported.groups.push(own)
         }
         site.groups = imported.groups
-        return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page,path,brand))
+        return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(renderPage(site,page,path,brand,hasIcon))
       }
       if (req.method === 'GET' && route === 'events') {
         let last = JSON.stringify(dispatch('board',{}))

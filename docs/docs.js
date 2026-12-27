@@ -1,4 +1,5 @@
 import { renderDiagrams } from './diagrams.js';
+import { icon } from './icons.js';
 
 const theme = document.querySelector('#theme');
 function showTheme() {
@@ -47,8 +48,8 @@ document.addEventListener('click', async (event) => {
   const copy = event.target.closest('.code-copy');
   if (copy) {
     await navigator.clipboard.writeText(copy.parentElement.querySelector('pre').textContent.replace(/\n$/, ''));
-    copy.textContent = 'Copied';
-    setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+    copy.lastChild.textContent = 'Copied';
+    setTimeout(() => { copy.lastChild.textContent = 'Copy'; }, 1500);
   }
 });
 for (const section of $$('.sidenav details')) section.addEventListener('toggle', () => {
@@ -179,7 +180,7 @@ addEventListener('beforeunload', event => { if (unsaved()) event.preventDefault(
 function edit(route, page, text, version) {
   const form = document.createElement('form');
   form.className = 'edit';
-  form.innerHTML = '<h1></h1><p></p><textarea aria-label="Page in Markdown" spellcheck="true"></textarea><input aria-label="What changed" maxlength="120" placeholder="What changed? Optional"><p role="alert" hidden></p><div><button>Save</button><button type="button">Cancel</button></div>';
+  form.innerHTML = '<h1></h1><p></p><textarea aria-label="Page in Markdown" spellcheck="true"></textarea><input aria-label="What changed" maxlength="120" placeholder="What changed? Optional"><p role="alert" hidden></p><div><button>' + icon('check') + 'Save</button><button type="button">' + icon('x') + 'Cancel</button></div>';
   typed = form.querySelector('textarea');
   form.querySelector('h1').textContent = version ? 'Earlier version' : 'Edit page';
   form.querySelector('p').textContent = version ? version + '. Save to bring it back.' : 'Every earlier version is kept.';

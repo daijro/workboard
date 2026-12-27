@@ -811,7 +811,7 @@ test('inbox lists the open questions for the person of this agent, until they ar
 })
 
 test('On a tailnet people are known by their device, agents by their token, and both share the handbook',async t=>{
-  const path='/team/board/', shared={origin:'https://board.example.org',tailscale:{logins:['mira@github','leon@github']},home:path,
+  const path='/team/board/', shared={origin:'https://board.example.org',tailscale:{logins:['mira@github','leon@github']},home:path,icon:'docs/docs-icons.svg',
     projects:{[path]:{name:'Skyline',sharedDocs:true,repos:{A:{needs:[]}}}}}
   const folder=mkdtempSync('./.import-'), devices={'100.64.0.1':'mira@github','100.64.0.2':'leon@github','100.64.0.3':'eve@github','100.64.0.4':undefined}
   assert.throws(()=>openProjects(':memory:',{...shared,tailscale:{logins:[]}}))
@@ -833,6 +833,9 @@ test('On a tailnet people are known by their device, agents by their token, and 
   assert.equal((await send(path,{from:'100.64.0.1',host:'other.example.org'})).status,400)
   assert.match(await act('100.64.0.1','board',{},{origin:'https://evil.example.org'}),/^400/)
   assert.match(await act('100.64.0.1','board'),/^401/)
+  assert.match((await send(path+'icon',{from:'100.64.0.1'})).text,/^<svg/)
+  assert.match((await send(path,{from:'100.64.0.1'})).text,/<link rel="icon" href="icon">/)
+  assert.equal((await send(path+'icon',{from:'100.64.0.3'})).status,400)
   for (const [from,name] of [['100.64.0.1','Mira'],['100.64.0.2','Leon']]) assert.equal((await send(path+'login',{from,body:{name}})).status,200)
   assert.match((await send(path+'login',{from:'100.64.0.2',body:{name:'Mira'}})).text,/Unavailable/)
   assert.equal((await act('100.64.0.2','board',{},{cookie:'member=Mira'})).me.person,'Leon')
@@ -1079,8 +1082,8 @@ test('Agents can show who works on an item, and it changes nothing else',()=>{
   assert.throws(()=>show(scout,{name:'Kit'}),/Claim first/)
   human(p,mira,'claim',{id})
   assert.throws(()=>show(atlas,{name:'Spy'}),/Claim first/)
-  assert.deepEqual(show(scout,{name:'Harbor',picture},{name:'Kit',thread:'thread-9'}).workers,['Harbor','Kit'])
-  assert.deepEqual(of(leon).workers,[{person:'Mira',agent:'Harbor'},{person:'Mira',agent:'Kit',thread:'thread-9'}])
+  assert.deepEqual(show(scout,{name:'Harbor',picture},{name:'Kit',thread:'thread-9',app:'claude'}).workers,['Harbor','Kit'])
+  assert.deepEqual(of(leon).workers,[{person:'Mira',agent:'Harbor'},{person:'Mira',agent:'Kit',thread:'thread-9',app:'claude'}])
   assert.equal(of(leon).owner.person,'Mira')
   assert.deepEqual(view(p,leon).faces,[{person:'Mira',agent:'Harbor',picture}])
   assert.doesNotMatch(JSON.stringify(view(p,scout)),/data:image/)
@@ -1109,6 +1112,7 @@ test('Skills on a computer follow the board, and nothing but skills',async t=>{
   t.after(()=>{db.close();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
   const call=(...args)=>new Promise(resolve=>execFile(process.execPath,['stdio.mjs',...args],{env:{BOARD_TOKEN:'scout-17',
     BOARD_URL:'http://127.0.0.1:'+server.address().port+'/orchard/skyline/mcp'}},(error,out,err)=>resolve(out+err)))
+  assert.deepEqual(JSON.parse(await call('kit','{}')).files.length,readdirSync('skills').length+3)
   const notice=async()=>JSON.parse(await call('inbox','{"peek":true}')).skills, skill=to+'/work-claim/SKILL.md'
   assert.equal(await notice(),undefined)
   mkdirSync(to+'/mine',{recursive:true})

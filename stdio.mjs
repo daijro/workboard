@@ -29,12 +29,12 @@ async function call(name,args,method = 'tools/call') {
   return result.tools ? JSON.stringify(result.tools.map(({name,description,inputSchema}) => ({name,description,inputSchema})),null,1) : result.content[0].text
 }
 
-// Writes only skills, never programs, and only what changed. A linked folder belongs to someone else, so it stays as it is.
+// Writes only what changed. A linked folder belongs to someone else, so it stays as it is.
 async function saveSkills(folder) {
-  for (const file of JSON.parse(await call('kit',{})).files) {
-    const name = file.match(/^skills\/([a-z0-9-]+)\/SKILL\.md$/)?.[1], to = folder+'/'+name
-    if (!name || lstatSync(to,{throwIfNoEntry:false})?.isSymbolicLink()) continue
-    const {text} = JSON.parse(await call('kit',{file})), old = existsSync(to+'/SKILL.md') && readFileSync(to+'/SKILL.md','utf8')
+  for (const {name,text} of JSON.parse(await call('skills',{})).skills) {
+    const to = folder+'/'+name
+    if (!/^[a-z0-9-]+$/.test(name) || lstatSync(to,{throwIfNoEntry:false})?.isSymbolicLink()) continue
+    const old = existsSync(to+'/SKILL.md') && readFileSync(to+'/SKILL.md','utf8')
     if (old === text) continue
     mkdirSync(to,{recursive:true})
     writeFileSync(to+'/SKILL.md',text)

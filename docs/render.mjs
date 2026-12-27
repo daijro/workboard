@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js/lib/common';
+import { icon as sign } from '../icons.js';
 
 const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const esc = text => String(text).replace(/[&<>"]/g, character => ENTITIES[character]);
@@ -53,7 +54,7 @@ function markdown(base) {
       return `<figure class="diagram"><div class="drawing" tabindex="0" role="region" aria-label="Diagram"><pre>${esc(code)}</pre></div></figure>\n`;
     }
     const html = hljs.getLanguage(lang) ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value : esc(code);
-    return `<div class="code"><button class="code-copy" type="button" aria-label="Copy code">Copy</button><pre><code class="hljs">${html}</code></pre></div>\n`;
+    return `<div class="code"><button class="code-copy" type="button" aria-label="Copy code">${sign('copy')}<span>Copy</span></button><pre><code class="hljs">${html}</code></pre></div>\n`;
   };
   md.renderer.rules.table_open = () => '<div class="table" tabindex="0" role="region" aria-label="Scrollable table"><table>\n';
   md.renderer.rules.table_close = () => '</table></div>\n';
@@ -141,7 +142,7 @@ function sidebar(groups, current, root) {
   return groups.map(({ group, items }) => `${group ? `<p>${esc(group)}</p>` : ''}<ul>${items.map(row).join('')}</ul>`).join('');
 }
 
-export function renderPage(site, page, root, brand) {
+export function renderPage(site, page, root, brand, hasIcon) {
   // Everything below a "## Engineering reference" heading folds away: one page for both reading levels.
   const split = page.headings.findIndex(heading => heading.id === 'engineering-reference');
   let body = page.html;
@@ -161,7 +162,7 @@ export function renderPage(site, page, root, brand) {
   <style>html{background:#000}html[data-theme="light"]{background:#fff}</style>
   <meta name="robots" content="noindex">
   <script src="${root}theme.js"></script>
-  <link rel="stylesheet" href="${root}docs.css">
+  <link rel="stylesheet" href="${root}docs.css">${hasIcon ? `\n  <link rel="icon" href="${root}icon">` : ''}
   <script type="module" src="${root}docs.js"></script>
   <title>${esc(page.title)} · ${esc(site.name)}</title>
 ${page.description ? `  <meta name="description" content="${esc(page.description)}">\n` : ''}</head>
@@ -175,7 +176,7 @@ ${page.description ? `  <meta name="description" content="${esc(page.description
 ${searchBox('in-bar')}
 <div class="docs-shell">
   <div class="docs-bar">
-    <button class="nav-toggle" type="button" aria-controls="sidenav" aria-expanded="false">Docs menu</button>
+    <button class="nav-toggle" type="button" aria-controls="sidenav" aria-expanded="false">${sign('menu')}Docs menu</button>
     <label class="section-picker" hidden>On this page<select aria-label="On this page"></select></label>
   </div>
   <nav class="sidenav" id="sidenav" aria-label="Documentation">${searchBox('in-menu')}${sidebar(site.groups, page, root)}</nav>
@@ -183,7 +184,7 @@ ${searchBox('in-bar')}
   <main id="content">
     <article class="prose">
 ${page.open === undefined && !page.common ? '' : `<p class="who" data-route="${esc(page.route)}">${page.common ? 'Everyone on this project can read and edit this page.' : page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'}
-${page.common ? '' : `<button type="button" data-do="${page.open ? 'close' : 'open'}">${page.open ? 'Make confidential' : 'Open to everyone'}</button>`}${page.editable ? ' <button type="button" data-do="edit">Edit</button>' : ''}${page.changed ? ' <button type="button" data-do="earlier">Earlier versions</button>' : ''}</p>`}${body}
+${page.common ? '' : `<button type="button" data-do="${page.open ? 'close' : 'open'}">${sign(page.open ? 'lock' : 'globe')}${page.open ? 'Make confidential' : 'Open to everyone'}</button>`}${page.editable ? ` <button type="button" data-do="edit">${sign('pencil')}Edit</button>` : ''}${page.changed ? ` <button type="button" data-do="earlier">${sign('history')}Earlier versions</button>` : ''}</p>`}${body}
     </article>
     <footer>${esc(site.footer)}</footer>
     <nav class="pager" aria-label="Pages">${step(site.pages[at - 1], 'prev', 'Previous')}${step(site.pages[at + 1], 'next', 'Next')}</nav>

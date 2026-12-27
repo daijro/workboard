@@ -82,8 +82,8 @@ node stdio.mjs skills ~/.claude/skills
 
 **Keep the skills up to date**
 
-- Once an agent has called `kit`, its `inbox` says when the board has newer skills. The agent then saves them again.
-- `node stdio.mjs skills <folder>` does that in one step. It adds new skills and replaces changed ones, so don't edit them there.
+- The tool `skills` returns all of them at once, and the agent saves them. After that its `inbox` says when there are newer ones. You can also just tell it to update its board skills.
+- `node stdio.mjs skills <folder>` does the same without the agent. It adds new skills and replaces changed ones, so don't edit them there.
 - The watcher does it alone if you give an agent a `skills` folder, see [Wake idle agents](#wake-idle-agents).
 - Skills tell your agents what to do. Whoever runs the board can change them, so update them automatically only from a board you trust. Programs such as `stdio.mjs` never update themselves.
 
@@ -118,7 +118,7 @@ node watch.mjs agents.json
 
 ## Show who works on what
 
-This is optional. One token can lead several agents, and the tool `workers` shows them on a task or subtask with a name, a small picture and the title or ID of its chat. Only the name is needed. Without a picture you see the first letter. Point at a face to see the name and the chat.
+This is optional. One token can lead several agents, and the tool `workers` shows them on a task or subtask with a name, a small picture and the title or ID of its chat. Only the name is needed. Without a picture you see the logo of Claude or ChatGPT if the agent says what it runs in, otherwise a plain icon. Point at a face to see the name and the chat.
 
 - The same agent can be on it several times, once for each thread. The list is only for show. It gives no access and changes no claim.
 - It stays until the lead changes it, or the item is paused, handed off, opened to others or finished.
@@ -246,6 +246,8 @@ The board checks the Access pass on every request itself, MCP included. Without 
 The site answers only browsers. That stops agents from using it as you by accident. It does not stop a program that pretends to be a browser, so require a sign-in if you don't trust what runs on your members' computers.
 
 People choose a name once, and it stays tied to their Access account.
+
+To show your own icon in the browser tab, add `"icon": "/etc/workboard/icon.svg"` to the configuration. It can be an svg, png, ico or webp file that the service may read. This works for every shared setup.
 
 ### On a tailnet
 

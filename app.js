@@ -1,5 +1,6 @@
 import Muuri from './muuri.js'
 import { state, lane, stages, colors, waiting, prerequisites, rebuildGraph } from './graph.js'
+import { appIcon, icon } from './icons.js'
 // Muuri's default packer uses a blob worker, which our content security policy refuses.
 Muuri.defaultPacker = new Muuri.Packer()
 const $ = selector => document.querySelector(selector)
@@ -13,25 +14,20 @@ const item = id => board.items.find(i => i.id === Number(id))
 const who = a => (a.agent==='Web' ? [a.person] : [a.person,a.agent,a.thread]).map(esc).join(' · ')
 const when = time => new Date(time).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',
   ...(new Date(time).getFullYear()!==new Date().getFullYear() && {year:'numeric'})})
-const closed='M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5', opened='M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 4.8-1'
-const plus='M8 3v10M3 8h10', tick='M3.5 8.5l3 3 6-7', cross='M4 4l8 8M12 4l-8 8', right='M3 8h10M9 4l4 4-4 4', up='M8 13V3.5M4 7.5l4-4 4 4', pause='M5.5 3.5v9M10.5 3.5v9'
-const eye='M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z', bin='M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5'
-const person='M8 2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM3 13.5c0-2.5 2.2-4 5-4s5 1.5 5 4', pencil='M3 13l.6-2.9L11 2.7 13.3 5l-7.4 7.4z', bubble='M2.5 3.5h11V11H7.5l-3 2.5V11h-2z'
-const world='M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c2 1.7 2.5 4 2.5 6S10 12.3 8 14c-2-1.7-2.5-4-2.5-6S6 3.7 8 2z', down='M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10'
 // One icon per action, for its button and for the form behind it.
-const glyphs={new:plus,part:plus,draft:plus,create_task:plus,register:plus,claim:'M4 14V2.5h8L10 6l2 3.5H4',progress:up,finish:tick,edit_task:tick,rename:tick,publish:tick,apply:tick,draft_docs:tick,
-  handoff:right,hold:pause,move:pause,release:world,edit:pencil,answer:bubble,note:bubble,remove:cross,revoke:cross,'remove-item':bin,discard:bin,reserve:person,access:eye,title:eye,clearance:eye,preview:eye,
-  copy:'M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3',import:'M8 10.5v-8M4.5 6L8 2.5 11.5 6M3 13.5h10',export:down,markdown:down,logout:'M6 2.5H3v11h3M7 8h6.5M10.5 5l3 3-3 3',private:closed,
-  start:'M5 3.5v9L12.5 8z',view:'M2.5 3H7v10H2.5zM9 3h4.5v6.5H9z',steps:'M3 4h.01M3 8h.01M3 12h.01M6 4h7M6 8h7M6 12h7'}
-const glyph = (action,shut) => glyphs[action] ? icon(glyphs[action]+(shut?'M2.5 13.5l11-11':'')) : ''
-const button = (label,action,id='',cls='',mark=glyph(action)) => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${/ref|line/.test(cls)?'':mark}${esc(label)}</button>`
+const glyphs={new:'plus',part:'plus',draft:'plus',create_task:'plus',register:'plus',claim:'hand',progress:'send',finish:'check',edit_task:'check',rename:'check',publish:'check',apply:'check',draft_docs:'check',
+  handoff:'arrow-right-left',hold:'pause',move:'ban',release:'globe',edit:'pencil',answer:'reply',note:'message-square',remove:'x',revoke:'ban','remove-item':'trash-2',discard:'trash-2',reserve:'user-check',access:'user-plus',
+  title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',private:'lock',view:'square-kanban',steps:'list',guide:'compass',
+  Board:'square-kanban',Dependencies:'workflow',Docs:'book-open',Activity:'activity',Agents:'bot',Guide:'compass'}
+const glyph = action => glyphs[action] ? icon(glyphs[action]) : ''
+const button = (label,action,id='',cls='',sign=glyph(action)) => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${/ref|line/.test(cls)?'':sign}${esc(label)}</button>`
 const field = (name,label,value='',type='text',extra='required') => `<label>${esc(label)}${type==='area'
   ? `<textarea name="${name}" ${extra}>${esc(value)}</textarea>`
   : `<input name="${name}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`
 const form = (action,html,label,id='') => `<form data-action="${action}" data-id="${id}">${html}<button>${glyph(action)}${label}</button></form>`
 const options = list => all(list,s => `<option>${esc(s)}</option>`)
 const parts = id => board.items.filter(i => i.parent===id).sort((a,b)=>a.rank-b.rank)
-const icon = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="${path}"/></svg>`
+const mark = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="${path}"/></svg>`
 const clock = 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 5v3.2l2 1.3'
 const marks = {Open:'M8 7.5v1',Done:'M4 8.3l2.7 2.7L12 5.5','In progress':'M6 4.5l5 3.5-5 3.5z',Blocked:clock,Paused:'M6 5v6M10 5v6',Review:'M8 4l4 4-4 4-4-4z','Needs user':'M6 6.3a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6 1M8 11.4v.2'}
 const points = i => i.points ? i.points+(i.points===1?' point':' points') : ''
@@ -58,14 +54,14 @@ function crew(i) {
   return list
 }
 const signed = a => esc(!a.thread ? a.agent : a.thread.startsWith(a.agent) ? a.thread : a.agent+': '+a.thread)
-const face = a => picture(a) ? `<img class="face" alt="" title="${signed(a)}" src="${esc(picture(a))}">` : `<span class="face" title="${signed(a)}">${esc([...a.agent][0].toUpperCase())}</span>`
+const face = a => picture(a) ? `<img class="face" alt="" title="${signed(a)}" src="${esc(picture(a))}">` : `<span class="face app ${a.app||''}" title="${signed(a)}">${appIcon(a.app)}</span>`
 function faces(i) {
   const list=crew(i), some=list.length>4?3:4
   return list.length ? `<span class="faces" role="img" aria-label="Working on it: ${esc(list.map(a=>a.agent).join(', '))}">${all(list.slice(0,some),face)}${list.length>some?`<span class="face" title="${list.slice(some).map(signed).join('\n')}">+${list.length-some}</span>`:''}</span>` : ''
 }
 const facts = list => esc(list.filter(Boolean).join(' · '))
 // Sits behind a title. The words are there for a mouse and for screen readers.
-const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon(closed)}</span>` : ''
+const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('lock')}</span>` : ''
 const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
 // A reason may say "step 26". Add that step's title, so it can be read on its own.
 const named = text => esc(text).replace(/\bstep (\d+)\b/gi,(raw,n)=>{
@@ -319,10 +315,10 @@ const guides={
       ${prompt(`Connect to our Work Board and work from it.
 
 1. Add the MCP server ${url}mcp over HTTP, with the header "Authorization: Bearer" and the token from BOARD_TOKEN. Never print the token.
-2. Call the tool kit. Save each skill it lists to the folder you load skills from, then read work-claim.
+2. Call the tool skills. Save each one as <name>/SKILL.md in the folder you load skills from, then read work-claim.
 3. Call board, docs and inbox to see what is going on. If you are new to this project, follow work-onboard.
 4. Never open the board's website yourself. You would count as me there. Use only your own token.
-5. Add this to your standing instructions: claim before you start, report progress as it happens, answer comments, record every decision I make, and correct a docs page as soon as it is wrong.
+5. Add this to your standing instructions: claim before you start, report progress as it happens, answer comments, record every decision I make, and correct a docs page as soon as it is wrong. When inbox says there are newer skills, or I ask you to update the board skills, call skills again and replace your copies.
 
 Then tell me which tasks you could start on.`)}
       <p>Has it worked on this project before? Continue with ${button('Bring your agents','guide','move','ref')}.</p>
@@ -372,13 +368,13 @@ If the board says someone else has it, don't work on it. Tell me.`)}</section>
     ${board.access?'<section><h2>What they see</h2><p>All tasks that aren’t confidential, with comments and history. Of confidential work they see the title at most.'+(board.sharedDocs?' They can read and edit the whole handbook.':' Handbook pages stay closed until someone opens them.')+'</p></section>':''}`]
 }
 function guidePage() {
-  main.innerHTML=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id,'',glyph({start:'start',move:'handoff'}[id]||'reserve')))}</div>
+  main.innerHTML=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id,'',icon({start:'rocket',move:'bot'}[id]||'user-plus')))}</div>
     <h1>${guides[guide][0]}</h1>${guides[guide][1](location.href.split(/[?#]/)[0])}</div>`
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',b.dataset.id===guide)
 }
 function agentsPage() {
   main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> with a token from here. Create one for each agent that works at the same time. Two agents with the same token look like one and can take each other’s work.</p>
-    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'sees confidential work' : 'confidential work hidden'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread,'',glyph('clearance',a.confidential))}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
+    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'sees confidential work' : 'confidential work hidden'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread,'',icon(a.confidential?'eye-off':'eye'))}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
     ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"')+
       '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, hide it</option><option value="yes">Yes</option></select></label>','Create token')}
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
@@ -388,8 +384,8 @@ function render() {
   const agentDraft=main.querySelector('form[data-action=register]')
   const active=document.activeElement
   const cursor=active.selectionStart
-  $('#member').textContent=board.me.person
-  $('nav').innerHTML=all(tabs,t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${t}</button>`)
+  $('#member').innerHTML=icon('circle-user')+esc(board.me.person)
+  $('nav').innerHTML=all(tabs,t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${glyph(t)}${t}</button>`)
   if (tab==='Board') boardPage()
   if (tab==='Activity') main.innerHTML='<div class="reading"><h1>Activity</h1>'+activity(board.activity)+'</div>'
   if (tab==='Agents') {
@@ -436,9 +432,9 @@ async function graph() {
     svg.style.width=drawn.zoom ? width*drawn.zoom+'px' : `min(100%,${width}px)`
   }
   const now=()=>svg.getBoundingClientRect().width/width
-  $('.zoom').replaceChildren(...[['Zoom out',()=>now()*.8],['Zoom in',()=>now()*1.25],['Fit',()=>0],['Actual size',()=>1]].map(([label,zoom])=>{
+  $('.zoom').replaceChildren(...[['Zoom out','zoom-out',()=>now()*.8],['Zoom in','zoom-in',()=>now()*1.25],['Fit','maximize',()=>0],['Actual size','scan',()=>1]].map(([label,sign,zoom])=>{
     const control=document.createElement('button')
-    control.textContent=label
+    control.innerHTML=icon(sign)+label
     control.onclick=()=>resize(zoom())
     return control
   }))
@@ -452,7 +448,7 @@ function show(title,html,id,mode='form') {
   stepGrid=null
   dialog.dataset.mode=mode
   dialog.closedBy=mode==='detail'?'any':'closerequest'
-  dialog.innerHTML=`<div class="top"><h1 id="dialogtitle">${esc(title)}</h1><button type="button" class="link" data-do="close" aria-label="Close">${icon('M3 3l10 10M13 3L3 13')}</button></div>${html}`
+  dialog.innerHTML=`<div class="top"><h1 id="dialogtitle">${esc(title)}</h1><button type="button" class="link" data-do="close" aria-label="Close">${icon('x')}</button></div>${html}`
   if (!dialog.open) dialog.showModal()
   dialog.scrollTop=0
 }
@@ -464,10 +460,10 @@ function stepRow(c) {
   const waits=c.stage==='Done' ? [] : prerequisites(c.blockedBy)
   const why=c.stage==='Done' ? '' : waiting(c.blockedBy.filter(b=>!waits.includes(b)))
   return `<li class="step" data-do="open" data-id="${c.id}" style="--tone:${colors[state(c)]}">
-    <span class="dot" role="img" aria-label="${esc(state(c))}">${icon(marks[state(c)])}</span>
+    <span class="dot" role="img" aria-label="${esc(state(c))}">${mark(marks[state(c)])}</span>
     <div><button data-do="open" data-id="${c.id}">${esc(c.title)}${lock(c)}</button>
       <div class="note">${why?named(why):c.progressHtml || c.contextHtml || ''}</div></div>
-    <small><span class="who">${esc(claim(c))}${faces(c)}</span>${waits.length?`<span class="waits">${icon(clock)} Waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}</small></li>`
+    <small><span class="who">${esc(claim(c))}${faces(c)}</span>${waits.length?`<span class="waits">${mark(clock)} Waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}</small></li>`
 }
 function detail(id,refresh=false) {
   const i=item(id)
@@ -489,7 +485,7 @@ function detail(id,refresh=false) {
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
     ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span title="${signed(a)}">${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
-    ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('M10 3.5 5.5 8l4.5 4.5')}${esc(item(i.parent).title)}</button>`:''}
+    ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('chevron-left')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
     ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)} · ${esc(i.decision)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
@@ -501,13 +497,13 @@ function detail(id,refresh=false) {
     ${i.issues.length||i.links?.length||i.tags.length?`<div class="row">${all(i.issues,issueLink)}${all(i.links||[],l=>`<a rel="noreferrer" href="${esc(l.url)}">${esc(l.title)}</a>`)}${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</div>`:''}
     ${pages.length?`<h2>Docs</h2>${all(pages,docLink)}`:''}
     <div class="row actions">
-    ${eligible?button(i.assignees.length?'Start':'Claim','claim',id,'primary'):''}
+    ${eligible?button(i.assignees.length?'Start':'Claim','claim',id,'primary',icon(i.assignees.length?'play':'hand')):''}
     ${i.mine?button('Post update','progress',id,'primary')+button('Finish','finish',id)+button('Hand off','handoff',id)+button('Pause or ask','hold',id):''}
     ${!i.group && i.stage!=='Done' && holders(i).includes(board.me.person)?button('Open to others','release',id):''}
     ${author && !i.parent && !i.owner && i.stage!=='Done'?button('Add step','part',id):''}
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
-    ${author?button(i.confidential?'Make visible':'Make confidential','private',id,'',icon(i.confidential?opened:closed)):''}
-    ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id,'',glyph('title',!i.hideTitle)):''}
+    ${author?button(i.confidential?'Make visible':'Make confidential','private',id,'',icon(i.confidential?'lock-open':'lock')):''}
+    ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id,'',icon(i.hideTitle?'eye':'eye-off')):''}
     ${author?button('Remove','remove-item',id,'danger'):''}
     </div>
     ${(eligible || i.mine) && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}

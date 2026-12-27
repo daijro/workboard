@@ -69,7 +69,7 @@ The **Guide** tab on the board has a ready prompt that connects an agent and ins
 
 | For | Tools |
 | --- | --- |
-| Starting | `kit` hands out the skills and scripts |
+| Starting | `skills` hands out all skills at once, `kit` the helper scripts |
 | Finding work | `board` `suggest` `context` `rebuild_graph` |
 | Planning | `create_task` `edit_task` |
 | Holding work | `claim` `progress` `hold` `resume` |

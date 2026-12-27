@@ -29,16 +29,16 @@ export function png({size,background,pixels},scale = 4) {
 if (import.meta.main) {
   const [id,...who] = process.argv.slice(2)
   const root = who.length && bb('plugin','list')?.plugins.find(p => p.id === 'souls')?.rootDir
-  // The souls plugin draws the faces. Without it, or if a new version of it works differently, the board shows initials.
+  // The souls plugin draws the faces. Without it, or if a new version of it works differently, the board shows a logo or a plain icon.
   const draw = root && await import(pathToFileURL(root+'/portrait.ts')).then(m => m.drawPortrait,() => {})
   const souls = root && bb('souls','list') || []
   const agents = who.map(name => {
     const thread = name.startsWith('thr_')
     const soul = thread ? root && bb('souls','current','--thread',name) : souls.find(s => s.name.toLowerCase() === name.toLowerCase())
-    const title = thread && bb('thread','show',name)?.thread.title
+    const {title,providerId} = thread && bb('thread','show',name)?.thread || {}, app = {'claude-code':'claude',codex:'chatgpt'}[providerId]
     let picture
     try { picture = png(draw(soul.id,soul.emoji,soul.look ?? null)) } catch {}
-    return {name:(soul?.name || title || name).slice(0,60),...(thread && {thread:(title || name).slice(0,120)}),picture}
+    return {name:(soul?.name || title || name).slice(0,60),...(thread && {thread:(title || name).slice(0,120)}),...(app && {app}),picture}
   })
   execFileSync(process.execPath,[fileURLToPath(new URL('stdio.mjs',import.meta.url)),'workers',JSON.stringify({id:Number(id),agents})],{stdio:'inherit'})
 }
