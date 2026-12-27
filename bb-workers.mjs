@@ -35,9 +35,10 @@ if (import.meta.main) {
   const agents = who.map(name => {
     const thread = name.startsWith('thr_')
     const soul = thread ? root && bb('souls','current','--thread',name) : souls.find(s => s.name.toLowerCase() === name.toLowerCase())
+    const title = thread && bb('thread','show',name)?.thread.title
     let picture
     try { picture = png(draw(soul.id,soul.emoji,soul.look ?? null)) } catch {}
-    return {name:(soul?.name || (thread && bb('thread','show',name)?.thread.title) || name).slice(0,60),picture}
+    return {name:(soul?.name || title || name).slice(0,60),...(thread && {thread:(title || name).slice(0,120)}),picture}
   })
   execFileSync(process.execPath,[fileURLToPath(new URL('stdio.mjs',import.meta.url)),'workers',JSON.stringify({id:Number(id),agents})],{stdio:'inherit'})
 }

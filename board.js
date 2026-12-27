@@ -45,12 +45,12 @@ export const tools = {
   claim: ['Reserve before working. Heartbeat with progress every five minutes.', target],
   hold: ['Release a claim with a manual block, pause or question for a person.',{id,state:z.enum(['Paused','Blocked','Open']),reason:body.optional(),decisionFor:line.optional(),decision:body.optional()}],
   resume: ['Clear an intentional pause or manual block. Dependencies and decisions still apply.',{id,text:body}],
-  kit: ['The skills and helper scripts for this board. Without a file it lists them, with one it returns its text. Save each skill where you load skills from.', {file:z.string().max(100).optional()}],
+  kit: ['The skills and helper scripts for this board. Without a file it lists them, with one it returns its text. Save each skill where you load skills from. Once you have called it, inbox tells you when there are newer ones.', {file:z.string().max(100).optional()}],
   inbox: ['What is new for you: open questions for your person, comments on your work, answers to your questions, mentions and cards a person moved. Every other reply carries the same as news, once. Call this when you start or when something woke you.', {
     peek:z.boolean().optional().describe('Only look, without marking it as read')}],
   progress: ['Renew your 15-minute claim with optional status. Also reports on work your person holds, without taking it over.', { id, text: body.optional() }],
   workers: ['Optional. Show which agents work on this item, like your subagents, with a name and a picture. Replaces the list, an empty one clears it. The board remembers a picture by its name, so send it once.', {
-    id,agents:z.array(z.strictObject({name:line.max(60),picture:z.string().max(8192).regex(/^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/).optional().describe('A small square image as a data URI, 6 KB at most')})).max(12)}],
+    id,agents:z.array(z.strictObject({name:line.max(60),thread:line.optional().describe('The title or ID of its chat, shown when a person points at it'),picture:z.string().max(8192).regex(/^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/).optional().describe('A small square image as a data URI, 6 KB at most')})).max(12)}],
   note: ['Post a comment. Tag related tasks or checklist items with #123. Never copy private context across visibility boundaries.', { id, text: body }],
   handoff: ['Release into review with everything the next thread needs.', { id, ...handoff }],
   finish: ['Complete a claim after checking doneWhen.', { id, tested: body }],
@@ -224,7 +224,7 @@ function newsFor(p,me) {
     yourPerson:a.actor.thread === 'web:'+me.person,text:a.text?.length > 1500 ? a.text.slice(0,1500)+'… (more in context)' : a.text}))
 }
 
-const seat = (p,me) => p.agents.find(a => !a.revoked && a.thread === me.thread) || {}
+export const seat = (p,me) => p.agents.find(a => !a.revoked && a.thread === me.thread) || {}
 const clean = ({n,...entry}) => entry
 
 // Agents get no push messages, so every reply brings along what they have not seen yet.
@@ -270,7 +270,7 @@ function setWorkers(p,item,me,agents) {
   const people = item.owner ? [item.owner.person] : children(p,item).length ? [item.author.person,...item.assignees] : item.assignees
   check(people.includes(me.person),'Claim first')
   check(item.stage !== 'Done','Already done')
-  item.workers = agents.map(a => ({person:me.person,agent:a.name}))
+  item.workers = agents.map(a => ({person:me.person,agent:a.name,...(a.thread && {thread:a.thread})}))
   if (!agents.length) delete item.workers
   p.faces ??= []
   for (const {name,picture} of agents.filter(a => a.picture)) {

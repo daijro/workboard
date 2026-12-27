@@ -1,7 +1,7 @@
 // A stdio-only client needs just this file and Node. Identity stays on the HTTP server.
-// With arguments it calls one tool and prints the answer: node stdio.mjs claim '{"id":4}'. `tools` lists them all. `import-docs <folder>` uploads a handbook.
+// With arguments it calls one tool and prints the answer: node stdio.mjs claim '{"id":4}'. `tools` lists them all. `import-docs <folder>` uploads a handbook. `skills <folder>` brings the board's skills there up to date.
 import { createInterface } from 'node:readline'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 const { BOARD_URL, BOARD_TOKEN, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET } = process.env
 const url = new URL(BOARD_URL)
@@ -23,6 +23,25 @@ async function send(line) {
   return response.status === 202 ? undefined : response.json()
 }
 
+async function call(name,args,method = 'tools/call') {
+  const {result,error} = await send(JSON.stringify({jsonrpc:'2.0',id:1,method,params:{name,arguments:args}}))
+  if (error || result.isError) throw Error(error?.message || result.content[0].text)
+  return result.tools ? JSON.stringify(result.tools.map(({name,description,inputSchema}) => ({name,description,inputSchema})),null,1) : result.content[0].text
+}
+
+// Writes only skills, never programs, and only what changed. A linked folder belongs to someone else, so it stays as it is.
+async function saveSkills(folder) {
+  for (const file of JSON.parse(await call('kit',{})).files) {
+    const name = file.match(/^skills\/([a-z0-9-]+)\/SKILL\.md$/)?.[1], to = folder+'/'+name
+    if (!name || lstatSync(to,{throwIfNoEntry:false})?.isSymbolicLink()) continue
+    const {text} = JSON.parse(await call('kit',{file})), old = existsSync(to+'/SKILL.md') && readFileSync(to+'/SKILL.md','utf8')
+    if (old === text) continue
+    mkdirSync(to,{recursive:true})
+    writeFileSync(to+'/SKILL.md',text)
+    console.log((old === false ? 'New: ' : 'Updated: ')+name)
+  }
+}
+
 let [tool,args] = process.argv.slice(2)
 if (tool) {
   try {
@@ -32,10 +51,10 @@ if (tool) {
       args = JSON.stringify({pages,...(['--add','--replace'].includes(process.argv[4]) && {[process.argv[4].slice(2)]:true})})
       tool = 'import_docs'
     }
-    const [method,params] = tool === 'tools' ? ['tools/list',{}] : ['tools/call',{name:tool,arguments:JSON.parse(args || '{}')}]
-    const {result,error} = await send(JSON.stringify({jsonrpc:'2.0',id:1,method,params}))
-    if (error || result.isError) throw Error(error?.message || result.content[0].text)
-    console.log(result.tools ? JSON.stringify(result.tools.map(({name,description,inputSchema}) => ({name,description,inputSchema})),null,1) : result.content[0].text)
+    if (tool === 'skills') {
+      if (!args) throw Error('Name the folder you load skills from')
+      await saveSkills(args)
+    } else console.log(await call(tool,JSON.parse(args || '{}'),tool === 'tools' ? 'tools/list' : undefined))
   } catch(e) {
     console.error(e.message)
     process.exitCode = 1

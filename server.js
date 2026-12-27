@@ -2,6 +2,7 @@ import { lockedLogin } from './locked.js'
 import MarkdownIt from 'markdown-it'
 import { databaseFile } from './storage.js'
 import { createServer, request } from 'node:http'
+import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, web, human, join } from './members.js'
-import { tools, instructions, check, cleared, record, Refused, expire, run, view, withNews } from './board.js'
+import { tools, instructions, check, cleared, seat, record, Refused, expire, run, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 import { addPages, compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
@@ -70,6 +71,7 @@ function tailscaleLogin(address) {
 
 // What an agent needs to work here, so that new members need no access to our repository.
 export const kit = ['stdio.mjs','watch.mjs','bb-workers.mjs',...readdirSync('skills').map(name => 'skills/'+name+'/SKILL.md')]
+const skills = createHash('sha256').update(kit.filter(file => file.startsWith('skills/')).map(file => file+readFileSync(file)).join()).digest('hex').slice(0,12)
 
 export function openProjects(file,shared) {
   const locked = shared?.locked === true
@@ -274,7 +276,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         const me = identity(p)
         check(me && (!expires || expires > Date.now()))
         const result = perform(p,me,name,args)
-        return isMcp && name !== 'inbox' ? withNews(p,me,result) : result
+        // A program may fetch the kit for the agent, who would then never see the news.
+        return isMcp && !['inbox','kit'].includes(name) ? withNews(p,me,result) : result
       })
       const perform = (p,me,name,args) => {
         if (['read_doc','edit_doc'].includes(name)) {
@@ -285,6 +288,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         }
         if (isMcp && name === 'kit') {
           check(!args.file || kit.includes(args.file),'Not in the kit')
+          if (!args.file) seat(p,me).skills = skills
           return args.file ? {file:args.file,text:readFileSync(args.file,'utf8')} : {files:kit}
         }
         if (isMcp && name === 'import_docs') {
@@ -295,7 +299,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           return {pages:placePages(db,path,p,me,compilePages(path,args.pages))}
         }
         if (isMcp) {
-          const result = run(p,me,name,args)
+          const result = run(p,me,name,args), has = seat(p,me).skills
+          if (name === 'inbox' && has && has !== skills) result.skills = 'The board has newer skills. Run node stdio.mjs skills <your skills folder>, or call kit and save each one again. Then read work-claim again'
           if (name === 'docs') result.pages = pagesFor(path,p,me).map(({route,meta}) => ({route,title:JSON.parse(meta).title}))
           return result
         }

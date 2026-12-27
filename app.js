@@ -13,11 +13,22 @@ const item = id => board.items.find(i => i.id === Number(id))
 const who = a => (a.agent==='Web' ? [a.person] : [a.person,a.agent,a.thread]).map(esc).join(' · ')
 const when = time => new Date(time).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',
   ...(new Date(time).getFullYear()!==new Date().getFullYear() && {year:'numeric'})})
-const button = (label,action,id='',cls='') => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${esc(label)}</button>`
+const closed='M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5', opened='M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 4.8-1'
+const plus='M8 3v10M3 8h10', tick='M3.5 8.5l3 3 6-7', cross='M4 4l8 8M12 4l-8 8', right='M3 8h10M9 4l4 4-4 4', up='M8 13V3.5M4 7.5l4-4 4 4', pause='M5.5 3.5v9M10.5 3.5v9'
+const eye='M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z', bin='M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5'
+const person='M8 2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM3 13.5c0-2.5 2.2-4 5-4s5 1.5 5 4', pencil='M3 13l.6-2.9L11 2.7 13.3 5l-7.4 7.4z', bubble='M2.5 3.5h11V11H7.5l-3 2.5V11h-2z'
+const world='M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c2 1.7 2.5 4 2.5 6S10 12.3 8 14c-2-1.7-2.5-4-2.5-6S6 3.7 8 2z', down='M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10'
+// One icon per action, for its button and for the form behind it.
+const glyphs={new:plus,part:plus,draft:plus,create_task:plus,register:plus,claim:'M4 14V2.5h8L10 6l2 3.5H4',progress:up,finish:tick,edit_task:tick,rename:tick,publish:tick,apply:tick,draft_docs:tick,
+  handoff:right,hold:pause,move:pause,release:world,edit:pencil,answer:bubble,note:bubble,remove:cross,revoke:cross,'remove-item':bin,discard:bin,reserve:person,access:eye,title:eye,clearance:eye,preview:eye,
+  copy:'M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3',import:'M8 10.5v-8M4.5 6L8 2.5 11.5 6M3 13.5h10',export:down,markdown:down,logout:'M6 2.5H3v11h3M7 8h6.5M10.5 5l3 3-3 3',private:closed,
+  start:'M5 3.5v9L12.5 8z',view:'M2.5 3H7v10H2.5zM9 3h4.5v6.5H9z',steps:'M3 4h.01M3 8h.01M3 12h.01M6 4h7M6 8h7M6 12h7'}
+const glyph = (action,shut) => glyphs[action] ? icon(glyphs[action]+(shut?'M2.5 13.5l11-11':'')) : ''
+const button = (label,action,id='',cls='',mark=glyph(action)) => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${/ref|line/.test(cls)?'':mark}${esc(label)}</button>`
 const field = (name,label,value='',type='text',extra='required') => `<label>${esc(label)}${type==='area'
   ? `<textarea name="${name}" ${extra}>${esc(value)}</textarea>`
   : `<input name="${name}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`
-const form = (action,html,label,id='') => `<form data-action="${action}" data-id="${id}">${html}<button>${label}</button></form>`
+const form = (action,html,label,id='') => `<form data-action="${action}" data-id="${id}">${html}<button>${glyph(action)}${label}</button></form>`
 const options = list => all(list,s => `<option>${esc(s)}</option>`)
 const parts = id => board.items.filter(i => i.parent===id).sort((a,b)=>a.rank-b.rank)
 const icon = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="${path}"/></svg>`
@@ -37,15 +48,24 @@ function claims(steps) {
 }
 // The agents on an item, if someone shows them: its workers, a holder with a picture, and the same for its steps.
 const picture = a => board.faces.find(f=>f.person===a.person && f.agent===a.agent)?.picture
-const crew = i => i.stage==='Done' ? [] : [...new Map([...(i.owner && picture(i.owner) ? [i.owner] : []),...(i.workers||[]),...parts(i.id).flatMap(crew)].map(a=>[a.person+'/'+a.agent,a])).values()]
-const face = a => picture(a) ? `<img class="face" alt="" src="${esc(picture(a))}">` : `<span class="face" aria-hidden="true">${esc([...a.agent][0].toUpperCase())}</span>`
+const alike = (a,b) => a.person===b.person && a.agent===b.agent && (!a.thread || !b.thread || a.thread===b.thread)
+// The same agent in three threads is there three times. A task shows the agents of its steps, each once.
+function crew(i) {
+  if (i.stage==='Done') return []
+  const list=[...(i.workers||[])], add=a=>list.some(b=>alike(a,b)) || list.push(a)
+  if (i.owner && picture(i.owner)) add(i.owner)
+  parts(i.id).flatMap(crew).forEach(add)
+  return list
+}
+const signed = a => esc(!a.thread ? a.agent : a.thread.startsWith(a.agent) ? a.thread : a.agent+': '+a.thread)
+const face = a => picture(a) ? `<img class="face" alt="" title="${signed(a)}" src="${esc(picture(a))}">` : `<span class="face" title="${signed(a)}">${esc([...a.agent][0].toUpperCase())}</span>`
 function faces(i) {
-  const list=crew(i), names=esc(list.map(a=>a.agent).join(', '))
-  return list.length ? `<span class="faces" role="img" aria-label="Working on it: ${names}" title="${names}">${all(list.slice(0,3),face)}${list.length>3?`<span class="face">+${list.length-3}</span>`:''}</span>` : ''
+  const list=crew(i), some=list.length>4?3:4
+  return list.length ? `<span class="faces" role="img" aria-label="Working on it: ${esc(list.map(a=>a.agent).join(', '))}">${all(list.slice(0,some),face)}${list.length>some?`<span class="face" title="${list.slice(some).map(signed).join('\n')}">+${list.length-some}</span>`:''}</span>` : ''
 }
 const facts = list => esc(list.filter(Boolean).join(' · '))
 // Sits behind a title. The words are there for a mouse and for screen readers.
-const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5')}</span>` : ''
+const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon(closed)}</span>` : ''
 const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
 // A reason may say "step 26". Add that step's title, so it can be read on its own.
 const named = text => esc(text).replace(/\bstep (\d+)\b/gi,(raw,n)=>{
@@ -231,7 +251,7 @@ function boardPage() {
   const tags = [...new Set(board.items.flatMap(i=>i.tags))]
   const lapsed = board.notices.findLast(n=>n.action==='claim expired' && board.activity.findLast(a=>a.id===n.id).at===n.at)
   main.innerHTML=`<div class="bar"><h1>Board</h1>
-    ${board.items.some(i=>i.group)?`<div class="switch" role="group" aria-label="Show">${button('Tasks','view','','')}${button('Steps','view','steps','')}</div>`:''}
+    ${board.items.some(i=>i.group)?`<div class="switch" role="group" aria-label="Show">${button('Tasks','view','','')}${button('Steps','view','steps','',glyph('steps'))}</div>`:''}
     <div class="grow"></div>
     <input id="search" aria-label="Search work" type="search" value="${esc(search)}" placeholder="Search">
     ${tags.length?`<select id="filter" aria-label="Tag"><option value="">All tags</option>${options(tags)}</select>`:''}
@@ -307,15 +327,15 @@ const guides={
 Then tell me which tasks you could start on.`)}
       <p>Has it worked on this project before? Continue with ${button('Bring your agents','guide','move','ref')}.</p>
       <p>Your agent can’t add MCP servers? Give it <a href="kit/stdio.mjs" download>stdio.mjs</a>, which does the same from a shell.${board.access==='cloudflare'?' If it gets a sign-in page or a refusal, whoever runs this board has to let it in first.':''}</p></section>
-    <section><h2>Skills</h2><p>Skills teach your agent how to work here. The prompt above installs them.</p>
+    <section><h2>Skills</h2><p>Skills teach your agent how to work here. The prompt above installs them, and the board tells your agent when there are newer ones. The watcher below can update them by itself.</p>
       ${all(Object.entries(skills),([name,text])=>`<div class="line"><span><a href="kit/skills/${name}/SKILL.md" target="_blank">${name}</a><small>${text}</small></span></div>`)}</section>
     <section><h2>Wake your agent</h2><p>An idle agent doesn’t see comments. The watcher runs on the computer where your agent runs and wakes it when something is new for it. Let your agent set it up:</p>
       ${prompt(`Set up the Work Board watcher on this computer, so that you wake up when something is new for you.
 
 1. Call the tool kit for stdio.mjs and for watch.mjs. Save both in one folder. They need Node 24.
 2. Write a file that only I can read, with two lines: BOARD_URL=${url}mcp and BOARD_TOKEN= with your token.
-3. Next to it write agents.json: {"agents": [{"name": "You", "env": "/path/to/that/file", "cwd": "/path/to/project", "wake": ["claude", "--continue", "--print"]}]}
-   "wake" is the command that starts you. It gets the notice on standard input. The example is for Claude Code, change it if you are something else.
+3. Next to it write agents.json: {"agents": [{"name": "You", "env": "/path/to/that/file", "cwd": "/path/to/project", "skills": "/path/to/your/skills", "wake": ["claude", "--continue", "--print"]}]}
+   "skills" is the folder you load skills from. The watcher keeps the board's skills in it up to date. "wake" is the command that starts you. It gets the notice on standard input. The example is for Claude Code, change it if you are something else.
 4. Run "node watch.mjs agents.json" as a background service that starts with the computer.
 5. Ask me to comment on one of your tasks, and check that it wakes you.`)}</section>`],
   move:['Bring your agents',()=>`<p>Your agents already know the project. This puts what they know, and what they are working on, onto the board. Then others can continue without asking you.</p>
@@ -352,13 +372,13 @@ If the board says someone else has it, don't work on it. Tell me.`)}</section>
     ${board.access?'<section><h2>What they see</h2><p>All tasks that aren’t confidential, with comments and history. Of confidential work they see the title at most.'+(board.sharedDocs?' They can read and edit the whole handbook.':' Handbook pages stay closed until someone opens them.')+'</p></section>':''}`]
 }
 function guidePage() {
-  main.innerHTML=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id))}</div>
+  main.innerHTML=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id,'',glyph({start:'start',move:'handoff'}[id]||'reserve')))}</div>
     <h1>${guides[guide][0]}</h1>${guides[guide][1](location.href.split(/[?#]/)[0])}</div>`
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',b.dataset.id===guide)
 }
 function agentsPage() {
   main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> with a token from here. Create one for each agent that works at the same time. Two agents with the same token look like one and can take each other’s work.</p>
-    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'sees confidential work' : 'confidential work hidden'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread)}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
+    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'sees confidential work' : 'confidential work hidden'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread,'',glyph('clearance',a.confidential))}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
     ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"')+
       '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, hide it</option><option value="yes">Yes</option></select></label>','Create token')}
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
@@ -447,7 +467,7 @@ function stepRow(c) {
     <span class="dot" role="img" aria-label="${esc(state(c))}">${icon(marks[state(c)])}</span>
     <div><button data-do="open" data-id="${c.id}">${esc(c.title)}${lock(c)}</button>
       <div class="note">${why?named(why):c.progressHtml || c.contextHtml || ''}</div></div>
-    <small>${faces(c)}${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${esc(claim(c))}</small></li>`
+    <small><span class="who">${esc(claim(c))}${faces(c)}</span>${waits.length?`<span class="waits">${icon(clock)} Waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}</small></li>`
 }
 function detail(id,refresh=false) {
   const i=item(id)
@@ -468,7 +488,7 @@ function detail(id,refresh=false) {
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
-    ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span>${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
+    ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span title="${signed(a)}">${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
     ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('M10 3.5 5.5 8l4.5 4.5')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
@@ -486,8 +506,8 @@ function detail(id,refresh=false) {
     ${!i.group && i.stage!=='Done' && holders(i).includes(board.me.person)?button('Open to others','release',id):''}
     ${author && !i.parent && !i.owner && i.stage!=='Done'?button('Add step','part',id):''}
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
-    ${author?button(i.confidential?'Make visible':'Make confidential','private',id):''}
-    ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id):''}
+    ${author?button(i.confidential?'Make visible':'Make confidential','private',id,'',icon(i.confidential?opened:closed)):''}
+    ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id,'',glyph('title',!i.hideTitle)):''}
     ${author?button('Remove','remove-item',id,'danger'):''}
     </div>
     ${(eligible || i.mine) && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
@@ -661,7 +681,7 @@ async function preview(file) {
   const report=await post('steps',{...data,apply:false})
   show('Review import',entries({created:'Created',changed:'Changed',unchanged:'Unchanged',conflicts:'Conflicts'},
     Object.fromEntries(Object.entries(report).map(([key,rows])=>[key,rows.join(', ')||'None'])))+
-    (report.conflicts.length?'<p class="bad">Resolve conflicts before importing.</p>':'<button id="apply">Apply import</button>'))
+    (report.conflicts.length?'<p class="bad">Resolve conflicts before importing.</p>':`<button id="apply">${glyph('apply')}Apply import</button>`))
   if ($('#apply')) $('#apply').onclick=async()=>{
     try {
       const result=await post('steps',{...data,apply:true})

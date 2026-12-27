@@ -1,4 +1,4 @@
-// Wakes idle agents. It looks for unread news on the board and runs a command of yours for the agent they are for.
+// Wakes idle agents and keeps their skills up to date. It looks for unread news on the board and runs a command of yours for the agent they are for.
 // node watch.mjs agents.json   See SETUP.md, "Wake idle agents".
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -30,16 +30,22 @@ function message(unread) {
 
 async function watch(agent) {
   const env = {...process.env,...parseEnv(readFileSync(agent.env,'utf8'))}
-  let told, problem, wakes = []
+  const board = (...args) => start([process.execPath,fileURLToPath(new URL('stdio.mjs',import.meta.url)),...args],{env})
+  let told, problem, synced, wakes = []
   for (;;) {
-    const {code,out,err} = await start([process.execPath,fileURLToPath(new URL('stdio.mjs',import.meta.url)),'inbox','{"peek":true}'],{env})
+    const {code,out,err} = await board('inbox','{"peek":true}')
     if (code) {
       if (problem !== err) log(agent.name,'cannot read the board. '+err.trim())
       problem = err
     } else {
       if (problem) log(agent.name,'reads the board again')
       problem = undefined
-      const {me,unread} = JSON.parse(out), last = unread.at(-1)?.at
+      const {me,unread,skills} = JSON.parse(out), last = unread.at(-1)?.at
+      if (agent.skills && (skills || !synced)) {
+        const done = await board('skills',agent.skills)
+        synced = !done.code
+        if (done.out || done.code) log(agent.name,(done.err || 'skills. '+done.out).trim().replaceAll('\n',', '))
+      }
       wakes = wakes.filter(at => at > Date.now() - 3600000)
       // A working agent sees news with its next step, so give it a moment. One notice until it has read them.
       const known = told && unread.length && Date.parse(unread[0].at) <= Date.parse(told)
