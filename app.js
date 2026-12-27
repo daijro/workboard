@@ -136,7 +136,8 @@ async function connect() {
   $('#signin').hidden=true
   $('#workspace').hidden=false
   $('#project').textContent=board.name===board.brand ? '' : board.name
-  $('header strong').textContent=document.title=board.brand
+  $('header strong').textContent=board.brand
+  document.title=(board.brand==='Work Board' ? board.name : board.brand)+' - Work Board'
   render()
   if (/^#\d+$/.test(location.hash)) find(Number(location.hash.slice(1)))
   window.requestIdleCallback?.(()=>import('./diagrams.js').then(d=>d.loadMermaid()).catch(()=>{}))

@@ -822,7 +822,7 @@ test('inbox lists the open questions for the person of this agent, until they ar
 })
 
 test('On a tailnet people are known by their device, agents by their token, and both share the handbook',async t=>{
-  const path='/team/board/', shared={origin:'https://board.example.org',tailscale:{logins:['mira@github','leon@github']},home:path,icon:'docs/docs-icons.svg',
+  const path='/team/board/', shared={origin:'https://board.example.org',tailscale:{logins:['mira@github','leon@github']},home:path,brand:'Orchard',icon:'docs/docs-icons.svg',
     projects:{[path]:{name:'Skyline',sharedDocs:true,repos:{A:{needs:[]}}}}}
   const folder=mkdtempSync('./.import-'), devices={'100.64.0.1':'mira@github','100.64.0.2':'leon@github','100.64.0.3':'eve@github','100.64.0.4':undefined}
   assert.throws(()=>openProjects(':memory:',{...shared,tailscale:{logins:[]}}))
@@ -846,6 +846,7 @@ test('On a tailnet people are known by their device, agents by their token, and 
   assert.match(await act('100.64.0.1','board'),/^401/)
   assert.match((await send(path+'icon',{from:'100.64.0.1'})).text,/^<svg/)
   assert.match((await send(path,{from:'100.64.0.1'})).text,/<link rel="icon" href="icon">/)
+  assert.match((await send(path,{from:'100.64.0.1'})).text,/<title>Orchard - Work Board<\/title>/)
   assert.equal((await send(path+'icon',{from:'100.64.0.3'})).status,400)
   for (const [from,name] of [['100.64.0.1','Mira'],['100.64.0.2','Leon']]) assert.equal((await send(path+'login',{from,body:{name}})).status,200)
   assert.match((await send(path+'login',{from:'100.64.0.2',body:{name:'Mira'}})).text,/Unavailable/)

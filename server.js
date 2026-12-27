@@ -231,6 +231,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       if (Object.hasOwn(assets,route)) {
         const [file,mime] = assets[route]
         const content = route ? readFileSync(file) : readFileSync(file,'utf8').replaceAll('Work Board',locked?'Work Board':brand)
+          .replace('</title>',locked || brand==='Work Board'?'</title>':' - Work Board</title>')
           .replace('</head>',hasIcon?'<link rel="icon" href="icon">\n</head>':'</head>')
           .replace('Your name<input name="name"',locked?'Owner password<input type="password" name="password"':'Your name<input name="name"')
           .replace('autocomplete="name" maxlength="64"',locked?'autocomplete="current-password" maxlength="256"':'autocomplete="name" maxlength="64"')
