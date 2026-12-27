@@ -62,6 +62,7 @@ test('Two people race through MCP while the site watches', async t => {
 
 import { run, view, access, expire, withNews } from './board.js'
 import { example, demoAgents } from './demo.js'
+import { png } from './bb-workers.mjs'
 
 const [scout,atlas] = demoAgents
 const mira = {person:'Mira',agent:'Web',thread:'web:Mira'}
@@ -1009,7 +1010,7 @@ test('The board hands out its skills and scripts, and nothing else, and the guid
   t.after(()=>client.close())
   const call=async file=>{const r=await client.callTool({name:'kit',arguments:file?{file}:{}});return r.isError?r.content[0].text:JSON.parse(r.content[0].text)}
   const {files}=await call(), names=readdirSync('skills'), page=readFileSync('app.js','utf8')
-  assert.deepEqual(files,['stdio.mjs','watch.mjs',...names.map(n=>`skills/${n}/SKILL.md`)])
+  assert.deepEqual(files,['stdio.mjs','watch.mjs','bb-workers.mjs',...names.map(n=>`skills/${n}/SKILL.md`)])
   for (const name of names) assert.ok(page.includes(`  '${name}':'`),name)
   for (const file of files) {
     assert.equal((await call(file)).text,readFileSync(file,'utf8'))
@@ -1067,4 +1068,35 @@ test('An agent sees confidential work only if its person marked it for that',asy
   await act('clearance',{thread:'scout-17',confidential:false})
   await act('page',{route:path+'docs/',open:true})
   assert.equal(await reads(),true)
+})
+
+test('Agents can show who works on an item, and it changes nothing else',()=>{
+  const leon={person:'Leon',agent:'Web',thread:'web:Leon'}
+  const p=example(), picture=png({size:2,background:'#ff0000',pixels:[null,'#00ff00',null,null]})
+  const {id}=human(p,mira,'create_task',work), of=me=>view(p,me).items.find(i=>i.id===id)
+  const show=(me,...agents)=>run(p,me,'workers',{id,agents})
+  assert.throws(()=>show(scout,{name:'Kit'}),/Claim first/)
+  human(p,mira,'claim',{id})
+  assert.throws(()=>show(atlas,{name:'Spy'}),/Claim first/)
+  assert.deepEqual(show(scout,{name:'Harbor',picture},{name:'Kit'}).workers,['Harbor','Kit'])
+  assert.deepEqual(of(leon).workers,[{person:'Mira',agent:'Harbor'},{person:'Mira',agent:'Kit'}])
+  assert.equal(of(leon).owner.person,'Mira')
+  assert.deepEqual(view(p,leon).faces,[{person:'Mira',agent:'Harbor',picture}])
+  assert.doesNotMatch(JSON.stringify(view(p,scout)),/data:image/)
+  for (const bad of ['https://example.org/x.png','data:image/svg+xml;base64,PHN2Zz4=','data:image/png;base64,"onerror=x','data:image/png;base64,'+'A'.repeat(9000)])
+    assert.throws(()=>show(scout,{name:'Kit',picture:bad}),undefined,bad.slice(0,40))
+  show(scout,{name:'Harbor'})
+  assert.equal(view(p,mira).faces.length,1)
+  run(p,scout,'claim',{id})
+  p.items[id-1].until=1
+  expire(p)
+  assert.equal(of(mira).workers.length,1)
+  human(p,mira,'rename',{name:'June'})
+  const june={person:'June',agent:'Web',thread:'web:June'}
+  assert.equal(view(p,june).faces[0].person,'June')
+  human(p,june,'edit_task',{id,confidential:true})
+  assert.doesNotMatch(JSON.stringify(view(p,leon)),/Harbor/)
+  human(p,june,'finish',{id,tested:'ok'})
+  assert.equal(p.items[id-1].workers,undefined)
+  assert.deepEqual(view(p,june).faces,[])
 })

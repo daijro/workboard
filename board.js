@@ -49,6 +49,8 @@ export const tools = {
   inbox: ['What is new for you: open questions for your person, comments on your work, answers to your questions, mentions and cards a person moved. Every other reply carries the same as news, once. Call this when you start or when something woke you.', {
     peek:z.boolean().optional().describe('Only look, without marking it as read')}],
   progress: ['Renew your 15-minute claim with optional status. Also reports on work your person holds, without taking it over.', { id, text: body.optional() }],
+  workers: ['Optional. Show which agents work on this item, like your subagents, with a name and a picture. Replaces the list, an empty one clears it. The board remembers a picture by its name, so send it once.', {
+    id,agents:z.array(z.strictObject({name:line.max(60),picture:z.string().max(8192).regex(/^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/).optional().describe('A small square image as a data URI, 6 KB at most')})).max(12)}],
   note: ['Post a comment. Tag related tasks or checklist items with #123. Never copy private context across visibility boundaries.', { id, text: body }],
   handoff: ['Release into review with everything the next thread needs.', { id, ...handoff }],
   finish: ['Complete a claim after checking doneWhen.', { id, tested: body }],
@@ -92,6 +94,7 @@ function clear(item, stage) {
   item.stage = stage
   delete item.owner
   delete item.until
+  delete item.workers
 }
 
 // Unclaimed means anyone may take it. So work stays with its person until handoff or release explains it.
@@ -100,11 +103,12 @@ function keep(item, person) {
 }
 
 function handBack(p, item) {
-  const person = web(item.owner.person)
+  const person = web(item.owner.person), {workers} = item
   clear(item, 'Open')
   if (!canRead(p,item,person)) return
   item.owner = person
   item.stage = 'In progress'
+  if (workers) item.workers = workers
 }
 
 function explained(item) {
@@ -260,6 +264,22 @@ function about(p,ids) {
   return p.docs.map(d => ({...d,items:d.items.filter(id => ids.has(id))}))
 }
 
+// Who works on an item is only for show. It gives no access and changes no claim.
+function setWorkers(p,item,me,agents) {
+  // A task with steps has no holder of its own.
+  const people = item.owner ? [item.owner.person] : children(p,item).length ? [item.author.person,...item.assignees] : item.assignees
+  check(people.includes(me.person),'Claim first')
+  check(item.stage !== 'Done','Already done')
+  item.workers = agents.map(a => ({person:me.person,agent:a.name}))
+  if (!agents.length) delete item.workers
+  p.faces ??= []
+  for (const {name,picture} of agents.filter(a => a.picture)) {
+    p.faces = p.faces.filter(f => f.person !== me.person || f.agent !== name).concat({person:me.person,agent:name,picture})
+  }
+  check(p.faces.filter(f => f.person === me.person).length <= 100,'You have 100 pictures here already')
+  return {id:item.id,workers:agents.map(a => a.name)}
+}
+
 function workload(p,items) {
   const totals = [...p.people,null].map(person => ({person,open:0,active:0,done:0}))
   for (const i of items.filter(i => !i.group && i.points)) {
@@ -303,7 +323,9 @@ export function view(p,me) {
   const agents = p.agents.filter(a => !a.revoked).map(({person,agent,thread,confidential}) => ({person,agent,thread,confidential}))
   const drafts = p.drafts.filter(d => d.author.person === me.person && me.thread === 'web:'+me.person)
   const docs = about(p,ids).map(({text,...d}) => d)
-  return { seesConfidential:cleared(p,me), agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
+  // Only the site draws pictures. Agents get the names.
+  const faces = byHand(me) ? (p.faces || []).filter(f => items.some(i => [i.owner,...(i.workers || [])].some(a => a?.person === f.person && a.agent === f.agent))) : undefined
+  return { seesConfidential:cleared(p,me), faces, agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
     workload:workload(p,items), suggestions }
 }
 
@@ -486,6 +508,7 @@ export function run(p, me, name, input) {
     p.items.push(item)
   }
   mayOpen(p,item,me)
+  if (name === 'workers') return setWorkers(p,item,me,data.agents)
   if (name === 'context') {
     const {items,activity,repos} = view(p,me)
     const family = items.filter(i => i.id === item.id || i.parent === item.id || i.id === item.parent)

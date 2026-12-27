@@ -35,6 +35,14 @@ function claims(steps) {
   if (!free && people.size===1) return 'Claimed by '+[...people.keys()][0]
   return [...people].map(([person,n],k)=>`${n}/${open.length} ${k?'':'claimed '}by ${person}`).concat(free?free+' unclaimed':[]).join(', ')
 }
+// The agents on an item, if someone shows them: its workers, a holder with a picture, and the same for its steps.
+const picture = a => board.faces.find(f=>f.person===a.person && f.agent===a.agent)?.picture
+const crew = i => i.stage==='Done' ? [] : [...new Map([...(i.owner && picture(i.owner) ? [i.owner] : []),...(i.workers||[]),...parts(i.id).flatMap(crew)].map(a=>[a.person+'/'+a.agent,a])).values()]
+const face = a => picture(a) ? `<img class="face" alt="" src="${esc(picture(a))}">` : `<span class="face" aria-hidden="true">${esc([...a.agent][0].toUpperCase())}</span>`
+function faces(i) {
+  const list=crew(i), names=esc(list.map(a=>a.agent).join(', '))
+  return list.length ? `<span class="faces" role="img" aria-label="Working on it: ${names}" title="${names}">${all(list.slice(0,3),face)}${list.length>3?`<span class="face">+${list.length-3}</span>`:''}</span>` : ''
+}
 const facts = list => esc(list.filter(Boolean).join(' · '))
 // Sits behind a title. The words are there for a mouse and for screen readers.
 const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5')}</span>` : ''
@@ -163,7 +171,7 @@ function tile(i) {
   const above = [steps && i.parent && item(i.parent)?.title,i.number && 'Step '+i.number]
   return `<div class="slot" data-id="${i.id}"><button class="tile" data-do="open" data-id="${i.id}">
     ${above.some(Boolean)?`<small>${facts(above)}</small>`:''}
-    <b>${esc(i.title)}${lock(i)}</b>
+    <span class="head"><b>${esc(i.title)}${lock(i)}</b>${faces(i)}</span>
     ${list.length?`<span class="meter">${all(stages.toReversed(),s=>{
       const n=list.filter(c=>lane(c)===s).length
       return n?`<i style="flex:${n};background:${s==='Open'?'var(--edge)':colors[s]}"></i>`:''
@@ -439,7 +447,7 @@ function stepRow(c) {
     <span class="dot" role="img" aria-label="${esc(state(c))}">${icon(marks[state(c)])}</span>
     <div><button data-do="open" data-id="${c.id}">${esc(c.title)}${lock(c)}</button>
       <div class="note">${why?named(why):c.progressHtml || c.contextHtml || ''}</div></div>
-    <small>${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${esc(claim(c))}</small></li>`
+    <small>${faces(c)}${waits.length?`<span class="waits">${icon(clock)} waiting on ${esc(waits.slice(0,2).join(', ')+(waits.length>2?` and ${waits.length-2} more`:''))}</span>`:''}${esc(claim(c))}</small></li>`
 }
 function detail(id,refresh=false) {
   const i=item(id)
@@ -460,6 +468,7 @@ function detail(id,refresh=false) {
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
+    ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span>${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
     ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('M10 3.5 5.5 8l4.5 4.5')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}

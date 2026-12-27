@@ -69,7 +69,7 @@ function tailscaleLogin(address) {
 }
 
 // What an agent needs to work here, so that new members need no access to our repository.
-export const kit = ['stdio.mjs','watch.mjs',...readdirSync('skills').map(name => 'skills/'+name+'/SKILL.md')]
+export const kit = ['stdio.mjs','watch.mjs','bb-workers.mjs',...readdirSync('skills').map(name => 'skills/'+name+'/SKILL.md')]
 
 export function openProjects(file,shared) {
   const locked = shared?.locked === true
@@ -167,7 +167,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
-    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
     try {
       const port = server.address().port
       if (locked) {

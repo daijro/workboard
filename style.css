@@ -91,6 +91,15 @@ main:has(#lanes){flex:1;min-height:0;display:flex;flex-direction:column}
 .lock svg{width:.95em;height:.95em;vertical-align:-.1em}
 .why{font-size:13px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .tile .spread{align-items:flex-end}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.faces{display:flex;flex:none}
+.face{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--edge);color:var(--text);font-size:11px;line-height:1}
+.faces .face{box-shadow:0 0 0 2px var(--box)}
+.tile .face{box-shadow:0 0 0 2px var(--surface)}
+.faces .face+.face{margin-left:-6px}
+.crew{margin-top:12px}
+.crew>span{display:inline-flex;align-items:center;gap:6px}
+.step .faces{justify-content:flex-end}
 .tile time{white-space:nowrap}
 .meter{display:flex;gap:2px;height:4px}
 @media(pointer:fine){.box h2,.tile{cursor:grab}}
@@ -180,6 +189,7 @@ dd{margin:0;white-space:pre-wrap}
  .bar input{order:1;width:100%}
  dialog{padding:16px}
  .step{grid-template-columns:24px minmax(0,1fr)}
+ .step .faces{justify-content:flex-start}
  .step small{grid-column:2;max-width:none;text-align:left;margin-top:-12px}
  dl{grid-template-columns:1fr;gap:4px}
  dd{margin-bottom:8px}
