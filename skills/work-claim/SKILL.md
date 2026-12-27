@@ -13,13 +13,15 @@ Verify board.me and the project. Read suggest and context for the assigned ID. C
 
 Call claim before work. If the person already reserved it for this exact thread (mine), confirm with progress instead. An item your own person holds by hand can be claimed as usual. A refusal means stop. Name blockers or choose another authorised item. Coordinate overlapping paths with owners using note. A clean result covers visible work only.
 
+In progress means that someone is working on it right now and nothing blocks it. So every item in progress has an agent on it, or a person who works on it by hand. If you coordinate for your person, compare the items in progress with what is really running whenever you start or wake up. Nobody on it: start an agent or take it yourself. Something in the way: hold it as Blocked or Paused with the reason. Finished: finish it. When an agent stops or gets stuck, change its item at once.
+
 While working, call progress with id and text every five minutes and at milestones. State changed files, evidence, problems and next steps. A lease lasts 15 minutes. Hand off before long waits if you cannot check in. Never renew an idle reservation. If you coordinate for your person, progress with a text also updates work they hold themselves, and leaves it with them. After silence or renewal failure, stop, re-read context and claim again before continuing.
 
 If other agents work under you, you can show them on the item with workers. This is optional. Update the list when someone joins or stops. In bb, bb-workers.mjs from the kit adds their faces. Use only names and chat titles that everyone who can open the item may see.
 
 Whenever your person decides something, in chat or anywhere else, call record_decision right away with what they decided, why and what it replaces. Name the item it belongs to, and a confidential item for a confidential decision. Record only their decisions, never your own choices.
 
-To ask your person something, use the question tool if they are there, and record_decision with the answer. Otherwise use hold with decision and decisionFor. It then stands at the top of their board. They may answer there or in a chat with any of their agents. If they answer in chat, call answer with their words at once: it closes the question and records the decision. Without it the board keeps asking them, and nobody can claim the item.
+To ask your person something, use the question tool if they are there, and record_decision with the answer. Otherwise use hold with decision and decisionFor. If you have several questions, number them and put each on its own line. It then stands at the top of their board. They may answer there or in a chat with any of their agents. If they answer in chat, call answer with their words at once: it closes the question and records the decision. Without it the board keeps asking them, and nobody can claim the item.
 
 When your work makes a handbook page wrong, correct it with edit_doc: the passage as it is in old, the right one in new, and the reason in note. Read the page first with read_doc. Keep confidential work off pages about other things.
 

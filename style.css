@@ -35,6 +35,8 @@ form,.form{display:grid;gap:16px;justify-items:start}
 form>*,.form>*{width:100%}
 form>button{width:auto}
 label{display:grid;gap:8px;font-size:13px}
+/* What people and agents type keeps its line breaks. */
+label,.notice p,.entry p,dd{white-space:pre-line}
 input,textarea{width:100%}
 textarea{padding:8px 12px;resize:vertical;min-height:80px;height:auto;display:block}
 input[type=checkbox]{width:16px;height:16px;accent-color:white}

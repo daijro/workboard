@@ -312,7 +312,7 @@ import { randomBytes } from 'node:crypto'
 import { enroll } from './locked.js'
 import { openProjects } from './server.js'
 import { importSteps, exportSteps } from './steps.js'
-import { forbidden } from './docs/render.mjs'
+import { forbidden, handbook } from './docs/render.mjs'
 
 test('Owner preview rejects unauthenticated data requests, hostile origins and hosts, and expired sessions',async t=>{
   const path='/local/project/'
@@ -668,9 +668,20 @@ test('An agent reports on what its person holds without taking it, and on nothin
   assert.throws(()=>run(p,scout,'progress',{id:1}),/Claim first/)
   assert.throws(()=>run(p,scout,'progress',{id:2,text:'Nobody holds this'}),/Claim first/)
   assert.throws(()=>run(p,scout,'finish',{id:1,tested:'x'}),/Claim first/)
-  human(p,mira,'move',{id:1,stage:'Blocked',reason:'Waiting'})
+  // Work that waits for something cannot be claimed, but it can be put on hold.
+  run(p,scout,'edit_task',{id:1,blockers:[3]})
+  assert.throws(()=>run(p,scout,'claim',{id:1}),/Waiting on/)
+  assert.throws(()=>run(p,atlas,'hold',{id:1,state:'Blocked',reason:'Mine'}),/Claim first/)
+  assert.throws(()=>run(p,atlas,'edit_task',{id:1,blockers:[]}),/Unavailable/)
+  run(p,scout,'hold',{id:1,state:'Blocked',reason:'Waiting'})
+  assert.equal(get(1).stage,'Blocked')
+  assert.deepEqual(get(1).assignees,['Mira'])
   run(p,scout,'progress',{id:1,text:'Still waiting'})
   assert.equal(get(1).stage,'Blocked')
+  assert.throws(()=>run(p,scout,'hold',{id:9,state:'Paused',reason:'x'}),/Claim first/)
+  run(p,scout,'hold',{id:1,state:'Open',decisionFor:'Mira',decision:'1. Which one?\n2. When?'})
+  human(p,mira,'answer',{id:1,text:'1. This\n2. Now'})
+  assert.equal(p.activity.at(-1).text,'1. Which one?\n2. When?\n\n1. This\n2. Now')
 })
 
 test('A removed item is gone everywhere, unblocks what waited, and leaves its decisions',()=>{
@@ -1153,4 +1164,9 @@ test('The board waits while another program holds the database',async t=>{
   await new Promise(resolve=>other.stdout.once('data',resolve))
   const res=await fetch('http://127.0.0.1:'+server.address().port+'/orchard/skyline/action',{method:'POST',headers:{cookie:'member=Mira','Content-Type':'application/json'},body:JSON.stringify({name:'note',args:{id:1,text:'Still here'}})})
   assert.equal(res.status,200)
+})
+
+test('Decisions keep their line breaks in the docs',()=>{
+  const site=handbook({name:'Skyline',docs:[],repos:{},decisions:[{title:'Two answers',text:'1. Yes\n2. *Later*',at:0,person:'Mira',agent:'Web'}]},'/orchard/skyline/')
+  assert.match(JSON.stringify(site.pages.map(p=>p.html)),/1\. Yes<br>\\n2\. \*Later\*/)
 })

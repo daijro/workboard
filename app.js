@@ -253,7 +253,7 @@ function boardPage() {
     ${tags.length?`<select id="filter" aria-label="Tag"><option value="">All tags</option>${options(tags)}</select>`:''}
     ${button('New task','new','','primary')}</div>
     ${lapsed?`<p class="notice">An agent stopped reporting, so its work is back with you. Its last progress is saved. ${button(item(lapsed.id).title,'open',lapsed.id,'ref')}</p>`:''}
-    ${all(board.items.filter(i=>i.decision && i.decisionFor===board.me.person),i=>`<p class="notice warn">Needs your answer · ${esc(i.decision)} ${button(i.title,'open',i.id,'ref')}</p>`)}
+    ${all(board.items.filter(i=>i.decision && i.decisionFor===board.me.person),i=>`<p class="notice warn">Needs your answer${asks(i)} ${button(i.title,'open',i.id,'ref')}</p>`)}
     <div class="lanes-scroll"><div id="lanes"></div></div><div id="restricted"></div>`
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',(b.dataset.id==='steps')===steps)
   if (tags.length) {
@@ -267,6 +267,7 @@ function boardPage() {
 function entries(labels,values) {
   return '<dl>'+all(Object.entries(labels),([k,label])=>values[k]?`<dt>${esc(label)}</dt><dd>${esc(values[k])}</dd>`:'')+'</dl>'
 }
+const asks = i => (i.decision.includes('\n')?'\n':' · ')+esc(i.decision)
 function comment(text) {
   return esc(text).replace(/(^|\s)#([1-9]\d*)\b/g,(raw,space,id)=>
     item(id) ? space+button('#'+id+' '+item(id).title,'open',id,'ref') : raw)
@@ -488,7 +489,7 @@ function detail(id,refresh=false) {
     ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('chevron-left')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${i.contextHtml}</div>`:''}
     ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${named(waiting(i.blockedBy))}</p>`:''}
-    ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)} · ${esc(i.decision)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
+    ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)}${asks(i)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
     ${all(i.warnings.filter(w=>i.stage!=='Done' && !list.some(c=>c.id===w.id)),w=>`<p class="notice warn">Touches ${esc(w.paths.join(', '))}, like ${button(w.title,'open',w.id,'ref')}</p>`)}
     ${list.length?`<ol class="steps">${all(list,stepRow)}</ol>`:''}
     ${i.progressHtml?`<h2>Progress</h2><div class="prose">${i.progressHtml}</div>`:''}

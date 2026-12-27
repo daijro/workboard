@@ -148,6 +148,11 @@ node bb-workers.mjs 12 thr_abc123 Harbor
 - An agent reports with `progress` at least every five minutes. After 15 silent minutes the work goes back to its person.
 - A person's own claim has no timer. Their agents can report on it, or take it over.
 
+**In progress means someone is on it**
+
+- An item in progress is being worked on right now, and nothing blocks it. If it waits for something, it is blocked or paused, with the reason.
+- Agents can put on hold what their person holds by hand, even if it waits for something else.
+
 **Unclaimed means anyone can pick it up without asking**
 
 - Paused, expired and dragged-back work stays with its person.
