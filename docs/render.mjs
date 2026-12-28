@@ -143,7 +143,7 @@ function sidebar(groups, current, root) {
   return groups.map(({ group, items }) => `${group ? `<p>${esc(group)}</p>` : ''}<ul>${items.map(row).join('')}</ul>`).join('');
 }
 
-export function renderPage(site, page, {root, brand, hasIcon, stamp = '', person = '', drafts = 0}) {
+export function renderPage(site, page, {root, brand, hasIcon, stamp = '', person = '', drafts = 0, letters = true}) {
   const code = root + stamp
   // Everything below a "## Engineering reference" heading folds away: one page for both reading levels.
   const split = page.headings.findIndex(heading => heading.id === 'engineering-reference');
@@ -174,7 +174,7 @@ ${page.description ? `  <meta name="description" content="${esc(page.description
 <a class="skip" href="#content">Skip to content</a>
 <header class="nav">
   <div><a class="brand" href="${root}">${esc(brand)}</a>${site.name === brand ? '' : `<span>${esc(site.name)}</span>`}</div>
-  <nav aria-label="Project">${Object.entries(tabs).map(([name, mark]) => `<a href="${root}${name === 'Docs' ? 'docs/" aria-current="page' : name === 'Board' ? '' : '#' + name}">${sign(mark)}${name}</a>`).join('')}</nav>
+  <nav aria-label="Project">${Object.entries(tabs).filter(([name]) => letters || name !== 'Email').map(([name, mark]) => `<a href="${root}${name === 'Docs' ? 'docs/" aria-current="page' : name === 'Board' ? '' : '#' + name}">${sign(mark)}${name}</a>`).join('')}</nav>
   <div><button id="theme" type="button">${icon('sun',code)}${icon('moon',code)}</button>${person ? `<a class="member" href="${root}#account" title="Change your name or sign out">${sign('circle-user')}${esc(person)}</a>` : ''}</div>
 </header>
 <div class="docs-shell">

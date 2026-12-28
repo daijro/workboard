@@ -87,6 +87,7 @@ function refs(text,show=ref) {
 }
 // An email somebody mentions as mail#12.
 function letterTo(id,show) {
+  if (board.mail.hidden) return 'an email'
   const m=board.mail.named[id]
   if (!m || m.gone) return 'an email that is no longer here'
   const from=m.from.name || m.from.address
@@ -440,9 +441,12 @@ function agentsPage() {
 }
 function topBar(person) {
   $('#member').innerHTML=icon('circle-user')+esc(person)
-  $('nav').innerHTML=all(tabs,t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${glyph(t)}${t}</button>`)
+  const letters=!(board ? board.mail.hidden : saved('noletters'))
+  if (board) saved('noletters',!letters)
+  $('nav').innerHTML=all(tabs.filter(t=>letters || t!=='Email'),t=>`<button data-do="tab" data-id="${t}" ${tab===t?'aria-current="page"':''}>${glyph(t)}${t}</button>`)
 }
 function render() {
+  if (tab==='Email' && board.mail.hidden) tab='Board'
   if (dragging) return
   const typing=[...main.querySelectorAll('form[data-action=register],form[data-action=connect]')]
   const active=document.activeElement

@@ -587,7 +587,7 @@ test('The example in the docs skill is accepted, and a broken page is named',t=>
 
 test('Behind Cloudflare nothing answers without a valid pass, agents included',async t=>{
   const path='/team/board/', issuer='https://example.cloudflareaccess.com'
-  const shared={origin:'https://board.example.org',issuer,home:path,projects:{[path]:{name:'Skyline',audience:'right',agentAudience:'agents',repos:{A:{needs:[]}}}}}
+  const shared={origin:'https://board.example.org',issuer,mailReaders:['Mira@example.org'],home:path,projects:{[path]:{name:'Skyline',audience:'right',agentAudience:'agents',repos:{A:{needs:[]}}}}}
   const folder=mkdtempSync('./.import-'), file=folder+'/shared.sqlite'
   const {db}=openProjects(file,shared)
   const state=JSON.parse(db.prepare('SELECT state FROM projects').get().state)
@@ -637,6 +637,9 @@ test('Behind Cloudflare nothing answers without a valid pass, agents included',a
   assert.equal((await send(path+'action',{jwt:moved,method:'POST',body:board})).status,401)
   await send(path+'login',{jwt:other,method:'POST',body:{name:'Leon'}})
   assert.equal(JSON.parse((await send(path+'action',{jwt:other,method:'POST',body:board})).text).me.person,'Leon')
+  // Emails are only for the addresses on the list.
+  for (const [jwt,hidden] of [[mine,undefined],[other,true]]) assert.equal(JSON.parse((await send(path+'action',{jwt,method:'POST',body:board})).text).mail.hidden,hidden)
+  assert.match((await send(path+'action',{jwt:other,method:'POST',body:{name:'mail_threads',args:{}}})).text,/cannot read emails/)
   const device=await pass({},{aud:'agents'}), service=await pass({sub:'',email:undefined,common_name:'agents'},{aud:'agents'})
   assert.equal((await send(path+'mcp',{jwt:device,method:'POST',body:rpc,headers:{accept:bearer.accept}})).status,401)
   assert.equal((await send(path+'mcp',{jwt:mine,method:'POST',body:rpc,headers:bearer})).status,400)
@@ -1521,4 +1524,42 @@ test('Agents only get the emails a person put on a task, and none leaves the boa
   assert.doesNotMatch(sent,/giraffe|mail#|o\.example/i)
   await act('detach',{id:3,mail})
   assert.doesNotMatch(await agent('context',{id:3}),/Giraffe/)
+})
+
+test('A guest of the board gets no email in any way, and neither do their agents',async t=>{
+  const path='/team/board/', shared={origin:'https://board.example.org',tailscale:{logins:['mira@github','leon@github']},home:path,mailReaders:['mira@github'],projects:{[path]:{name:'Skyline',repos:{A:{needs:[]}}}}}
+  const devices={m:'mira@github',l:'leon@github'}, address={m:'100.64.0.1',l:'100.64.0.2'}, now=Date.now()
+  const server=serve({shared,whois:async a=>devices[Object.keys(address).find(k=>address[k]===a)],mail:{every:40,open:letters({INBOX:[{uid:1,id:'1',from:'Ann <ann@o.example>',to:'us@v.example',subject:'Giraffe order',text:'Giraffe text',at:now-9000}]})}}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const send=(who,route,body,headers={})=>new Promise((resolve,reject)=>{
+    const req=rawRequest({port:server.address().port,host:'127.0.0.1',path:path+route,method:body?'POST':'GET',headers:{host:'board.example.org',...(route==='mcp'?{accept:'application/json, text/event-stream'}:{'sec-fetch-site':'same-origin','x-forwarded-for':address[who]}),...(body&&{'content-type':'application/json'}),...headers}},res=>{
+      let text=''
+      res.on('data',d=>text+=d).on('end',()=>resolve({status:res.statusCode,text}))
+    }).on('error',reject)
+    req.end(body&&JSON.stringify(body))
+  })
+  const act=async(who,name,args={})=>{const r=await send(who,'action',{name,args});return r.status===200?JSON.parse(r.text):r.text}
+  await send('m','login',{name:'Mira'}); await send('l','login',{name:'Leon'})
+  await act('m','mail_add',{address:'us@v.example',password:'secret',host:'imap.v.example'})
+  for (let n=0;n<100 && !(await act('m','mail_threads')).threads.length;n++) await new Promise(r=>setTimeout(r,30))
+  const [{thread}]=(await act('m','mail_threads')).threads, mail=(await act('m','mail_thread',{thread})).mails[0].id
+  const {id}=await act('m','create_task',{title:'Order',context:'See mail#'+mail,doneWhen:'Sent',points:1,scope:['A']})
+  await act('m','attach',{id,mail})
+  assert.match(JSON.stringify(await act('m','board')),/Giraffe/)
+  const guest=await act('l','board')
+  assert.equal(guest.mail.hidden,true)
+  assert.equal(guest.items.length,1)
+  assert.doesNotMatch(JSON.stringify(guest),/giraffe|us@v\.example/i)
+  for (const [name,args] of [['mail_threads',{}],['mail_thread',{thread}],['mail_thread',{id:mail}],['mail_add',{address:'l@v.example',password:'secret',host:'imap.v.example'}],['mail_remove',{id:1}],['attach',{id,mail}],['detach',{id,mail}]])
+    assert.equal(await act('l',name,args),'You cannot read emails on this board',name)
+  for (const route of ['mail-'+mail,'mail-'+mail+'-0']) assert.equal((await send('l',route)).text,'You cannot read emails on this board')
+  assert.doesNotMatch((await send('l','docs/')).text,/#Email/)
+  assert.match((await send('m','docs/')).text,/#Email/)
+  // The same item, read by an agent of each.
+  for (const [who,reads] of [['m',true],['l',false]]) {
+    const {token}=await act(who,'register',{agent:'A'+who,confidential:true})
+    const {text}=await send(who,'mcp',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'context',arguments:{id}}},{authorization:'Bearer '+token})
+    assert.equal(/Giraffe text/.test(text),reads)
+  }
 })
