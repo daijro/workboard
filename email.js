@@ -42,7 +42,7 @@ export function emailTab({post,board,main,esc,all,toast}) {
       (more?`<button class="link" data-do="talk-more">Show older ones</button>`:'')+(threads.length?'':`<p>${search?'Nothing found':board().mail.accounts.some(a=>a.state==='Reading')?'Reading the inbox…':'No emails'}</p>`)
   }
   function conversation(keep) {
-    const el=$('.chat'), at=$('.log')?.scrollTop, ours=new Set(board().mail.accounts.map(a=>a.address))
+    const el=$('.chat'), at=$('.log')?.scrollTop, ours=new Set(board().mail.accounts.flatMap(a=>a.own))
     $('#mail').dataset.open=Boolean(chat)
     if (!chat) return el.innerHTML='<p class="hollow">Pick a conversation</p>'
     const people=[...new Map(chat.mails.flatMap(m=>[m.from,...m.to,...m.cc]).map(w=>[w.address.toLowerCase(),w])).values()]
@@ -55,10 +55,10 @@ export function emailTab({post,board,main,esc,all,toast}) {
         before=m
         return `${turnOf?'':`<div class="day"><span>${day(m.at)}</span></div>`}<article class="mail ${same?'same':''}" id="mail-${m.id}">
           ${same?`<time>${clock(m.at)}</time>`:avatar(m.from)}<div>${same?'':`<header><b title="${esc(m.from.address)}">${esc(nameOf(m.from))}</b>${ours.has(m.from.address.toLowerCase())?'<span class="badge">us</span>':''}<time title="${esc(day(m.at))}">${clock(m.at)}</time></header>`}
-          <div class="words">${m.text?text(m.text):'<i>No text. Open the original.</i>'}</div>
+          <div class="words">${m.text?text(m.text):'<i>This email has no text.</i>'}</div>
           ${m.quoted?`<details><summary title="Show what it quotes" aria-label="Show what it quotes">•••</summary><div class="words">${text(m.quoted)}</div></details>`:''}
-          ${m.files.length?`<div class="files">${all(m.files,(f,n)=>`<a href="mail-${m.id}-${n}" download>${icon('paperclip')}${esc(f.name)} <small>${size(f.size)}</small></a>`)}</div>`:''}</div>
-          <div class="tools"><button data-do="mail-task" data-id="${m.id}" title="Add to a task" aria-label="Add to a task">${icon('list-plus')}</button><button data-do="mail-copy" data-id="${m.id}" title="Copy a reference for comments" aria-label="Copy a reference for comments">${icon('link-2')}</button><a href="mail-${m.id}" target="_blank" rel="noopener" title="Open the original" aria-label="Open the original">${icon('external-link')}</a></div></article>`
+          ${m.files.length?`<div class="files">${all(m.files,(f,n)=>f.open?`<a href="mail-${m.id}-${n}" download>${icon('paperclip')}${esc(f.name)} <small>${size(f.size)}</small></a>`:`<span title="Open it in your mail program">${icon('paperclip')}${esc(f.name)}</span>`)}</div>`:''}</div>
+          <div class="tools"><button data-do="mail-task" data-id="${m.id}" title="Add to a task" aria-label="Add to a task">${icon('list-plus')}</button><button data-do="mail-copy" data-id="${m.id}" title="Copy a reference for comments" aria-label="Copy a reference for comments">${icon('link-2')}</button>${m.original?`<a href="mail-${m.id}" target="_blank" rel="noopener" title="Open the original" aria-label="Open the original">${icon('external-link')}</a>`:''}</div></article>`
       })}</div><p class="sealed">${icon('lock')}Read only. Nobody can answer from here.</p>`
     const log=$('.log')
     log.scrollTop=keep ? at : log.scrollHeight

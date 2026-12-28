@@ -1563,3 +1563,35 @@ test('A guest of the board gets no email in any way, and neither do their agents
     assert.equal(/Giraffe text/.test(text),reads)
   }
 })
+
+test('From a shared mail service only the emails of the chosen addresses reach the board',async t=>{
+  const db=new DatabaseSync(':memory:'), at=n=>new Date(Date.now()-(20-n)*3600000).toISOString(), me={person:'Mira'}, asked=[]
+  const mail=(id,from,to,subject,text,more)=>({id,received:at(id),from:[from],to:[to],cc:[],subject,sender_check:'pass',attachments:[],text,...more})
+  const mails=new Map([mail(1,'Ann <ann@o.example>','support@v.example','Broken export','It stops',{attachments:['log.txt']}),mail(2,'"Support" <support@v.example>','Ann <ann@o.example>','Re: Broken export','Try again\n\nOn Sat Ann wrote:\n> It stops'),
+    mail(4,'Doctor <doc@d.example>','leon@v.example','Giraffe result','Private giraffe'),mail(5,'Bob <bob@o.example>','leon@v.example','Broken export','Other person',{cc:['SUPPORT@v.example']}),
+    mail(6,'News <news@l.example>','leon@private.example','Giraffe sale','Private')].map(m=>[m.id,m]))
+  const call=async(source,name,args)=>{
+    if (source.password!=='token') throw Object.assign(Error('no'),{authenticationFailed:true})
+    asked.push(name)
+    assert.ok(['search_mail','read_mail'].includes(name))
+    return name==='read_mail' ? mails.get(args.id) : {found:mails.size,mails:[...mails.values()].reverse().slice(0,args.limit).map(({text,...m})=>m)}
+  }
+  const box=mailbox(db,{call,open:()=>assert.fail('no mail server here'),every:0}), add=args=>box.add('a',me,{address:'mail@v.example',password:'token',host:'https://mail.v.example/mcp',user:'support@v.example, hello@v.example',...args})
+  t.after(()=>box.close())
+  await assert.rejects(add({password:'wrong'}),/app password/)
+  await assert.rejects(add({user:undefined}),/Enter the addresses/)
+  await assert.rejects(add({host:'http://mail.v.example/mcp'}),/Check the address/)
+  await add(); await box.start()
+  const list=()=>box.reads.mail_threads('a',{}).threads
+  // Both sides are one conversation, and the same subject with someone else is another one.
+  assert.deepEqual(list().map(t=>[t.subject,t.count,t.people]),[['Broken export',1,['Bob','leon@v.example']],['Broken export',2,['Ann']]])
+  assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM mails').all()),/giraffe|private/i)
+  const chat=box.reads.mail_thread('a',{thread:list()[1].thread}).mails
+  assert.deepEqual(JSON.parse(JSON.stringify(chat.map(m=>[m.text,m.original,m.files]))),[['It stops',false,[{name:'log.txt',open:false}]],['Try again',false,[]]])
+  await assert.rejects(box.fetch('a',chat[0].id),/Only in your mail program/)
+  // Later rounds only read what is new.
+  asked.length=0; mails.set(7,mail(7,'Ann <ann@o.example>','support@v.example','RE: Broken export','Works now')); await box.start()
+  assert.deepEqual(asked,['search_mail','read_mail'])
+  assert.equal(list()[0].count,3)
+  assert.deepEqual(box.summary('a').accounts[0].own,['support@v.example','hello@v.example'])
+})

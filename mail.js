@@ -67,9 +67,27 @@ async function serverOf(address) {
 }
 
 // Proton Mail Bridge listens on this computer, with a certificate of its own. Anywhere else the connection must be encrypted and the certificate valid.
-const own = host => host === '127.0.0.1'
-const dial = ({host,port,user,password}) => new ImapFlow({host,port,secure:!own(host),...(own(host) && {tls:{rejectUnauthorized:false}}),
+const local = host => host === '127.0.0.1'
+const dial = ({host,port,user,password}) => new ImapFlow({host,port,secure:!local(host),...(local(host) && {tls:{rejectUnauthorized:false}}),
   auth:{user,pass:password},logger:false,disableAutoIdle:true,connectionTimeout:20000,greetingTimeout:15000,socketTimeout:60000})
+
+// Another kind of source: a mail service that agents use over MCP, with search_mail and read_mail. Its host is a web address, its password a token,
+// and its user the addresses whose emails belong here. It may hold private mail too: whatever has none of these addresses in it is dropped unread.
+const service = a => a.host.startsWith('https://')
+const listed = a => a.user.toLowerCase().split(/[\s,;]+/).filter(Boolean)
+async function ask({host,password},name,args) {
+  const res = await fetch(host,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+password,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})
+  if ([401,403].includes(res.status)) throw Object.assign(Error('refused'),{authenticationFailed:true})
+  const text = await res.text(), {result} = JSON.parse(text.split('\n').find(l => l.startsWith('data:'))?.slice(5) || text)
+  if (!result) throw Error('no answer')
+  // An id in between may be gone.
+  return result.isError ? undefined : result.structuredContent ?? JSON.parse(result.content[0].text)
+}
+const person = text => {
+  const [,name,address] = String(text).match(/^(.{0,200}?)\s*<([^<>\s]{3,200})>$/) || [,'',String(text).trim().slice(0,200)]
+  return {name:name.replace(/^"|"$/g,'').slice(0,120),address}
+}
 
 const attachments = (node,found = []) => {
   if (!node) return found
@@ -79,7 +97,7 @@ const attachments = (node,found = []) => {
   return found.slice(0,50)
 }
 
-export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open = dial,every = 60000} = {}) {
+export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open = dial,call = ask,every = 60000} = {}) {
   db.exec(schema)
   // Passwords are encrypted with a key that is not in the database, and so not in its backups.
   let key
@@ -101,10 +119,9 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
   const state = new Map(), parser = reader()
   let closed, timer
 
+  const passwordOf = a => { try { return unseal(a.secret,about(a)) } catch { throw Error('Sign in again') } }
   async function visit(a,work) {
-    let password
-    try { password = unseal(a.secret,about(a)) } catch { throw Error('Sign in again') }
-    const client = open({...a,password})
+    const password = passwordOf(a), client = open({...a,password})
     client.on?.('error',() => {})
     try {
       await client.connect()
@@ -125,7 +142,7 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
   const adopt = db.prepare('UPDATE mails SET thread=? WHERE path=? AND thread=?')
   function store(a,folder,uid,m,files) {
     const message = m.message || `<${uid}.${folder}@${a.address}>`, refs = [...new Set(m.refs)].filter(r => r !== message)
-    const thread = known.get(a.path,message)?.thread || refs.map(r => known.get(a.path,r)?.thread).find(Boolean) || refs[0] || message
+    const thread = m.thread || known.get(a.path,message)?.thread || refs.map(r => known.get(a.path,r)?.thread).find(Boolean) || refs[0] || message
     const {text,quoted} = split(m.text)
     insert.run(a.path,a.id,folder,uid,message,thread,m.at,JSON.stringify(m.from || {name:'',address:'unknown'}),JSON.stringify({to:m.to,cc:m.cc}),m.subject,text.slice(0,50000),quoted.slice(0,50000),JSON.stringify(files))
     // Answers may arrive before what they answer.
@@ -142,8 +159,30 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
     }
   }
 
+  // Newest first here too. The service does not say which email answers which, so those with the same subject and the same person are one conversation.
+  async function syncService(a) {
+    const source = {...a,password:passwordOf(a)}, ours = listed(a), f = JSON.parse(a.folders).all || {}, newest = (await call(source,'search_mail',{limit:1}))?.mails?.[0]?.id || 0
+    f.top ??= newest
+    f.back ??= f.top + 1
+    for (let step = 0; f.top < newest || f.back > 1; step++) {
+      const id = f.top < newest ? ++f.top : --f.back, mail = await call(source,'read_mail',{id})
+      if (closed || !account.get(a.id)) return
+      const from = person(mail?.from?.[0] || ''), to = (mail?.to || []).map(person), cc = (mail?.cc || []).map(person), mine = who => ours.includes(who.address.toLowerCase())
+      const wanted = mail && [from,...to,...cc].some(mine)
+      if (wanted) {
+        const subject = String(mail.subject || '').slice(0,300), other = [from,...to,...cc].find(who => !mine(who)) || from
+        store(a,'all',id,{message:`<${id}.${a.id}@service>`,refs:[],thread:`service ${a.id} ${other.address.toLowerCase()} ${title(subject).toLowerCase()}`,at:Date.parse(mail.received) || Date.now(),from,to,cc,subject,text:String(mail.text || '')},
+          (mail.attachments || []).slice(0,50).map(file => ({name:String(file.name ?? file).slice(0,200)})))
+      }
+      if (step % 20 === 19 || wanted || (f.top >= newest && f.back <= 1)) db.prepare('UPDATE mail_accounts SET folders=? WHERE id=?').run(JSON.stringify({all:f}),a.id)
+      if (step % 20 === 19) announce(a.path)
+    }
+    announce(a.path)
+  }
+
   // Newest first, so that a big inbox is useful after seconds. It goes on where it stopped.
   async function sync(a) {
+    if (service(a)) return syncService(a)
     await visit(a,async (client,look) => {
       const folders = JSON.parse(a.folders), save = () => db.prepare('UPDATE mail_accounts SET folders=? WHERE id=?').run(JSON.stringify(folders),a.id)
       for (const folder of await foldersOf(client,a)) {
@@ -190,6 +229,8 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
   const inThread = db.prepare('SELECT * FROM mails WHERE path=? AND thread=? ORDER BY at,id')
   // The same email can be in two inboxes of a board. It is shown once.
   const once = rows => [...new Map(rows.toReversed().map(m => [m.message,m])).values()].reverse()
+  // The addresses that are us.
+  const own = a => service(a) ? listed(a) : [a.address.toLowerCase()]
   const title = subject => subject.replace(/^(\s*(re|fwd?|aw|wg|sv|tr)\s*(\[\d+\])?:)+/i,'').trim() || 'No subject'
   const called = who => who.name || who.address
 
@@ -199,7 +240,7 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
       const like = search ? '%'+search.replace(/[\\%_]/g,'\\$&')+'%' : null
       const rows = db.prepare(`SELECT thread, MAX(at) AS last FROM mails WHERE path=?1 AND (?2 IS NULL OR account=?2) AND (?3 IS NULL OR subject LIKE ?3 ESCAPE '\\' OR text LIKE ?3 ESCAPE '\\' OR sender LIKE ?3 ESCAPE '\\' OR people LIKE ?3 ESCAPE '\\')
         GROUP BY thread HAVING last < ?4 ORDER BY last DESC LIMIT ${page+1}`).all(path,id ?? null,like,before ?? 8.64e15)
-      const ours = new Set(accounts.all(path).map(a => a.address.toLowerCase()))
+      const ours = new Set(accounts.all(path).flatMap(own))
       return {more:rows.length > page,threads:rows.slice(0,page).map(({thread,last}) => {
         const every = inThread.all(path,thread), mails = once(every), end = mails.at(-1), senders = mails.map(m => JSON.parse(m.sender))
         const others = [...new Map(mails.flatMap(m => [JSON.parse(m.sender),...JSON.parse(m.people).to]).filter(w => !ours.has(w.address.toLowerCase())).map(w => [w.address.toLowerCase(),called(w)])).values()]
@@ -207,21 +248,22 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
       })}
     },
     mail_thread(path,args) {
-      const {thread,id} = z.strictObject({thread:z.string().max(1000).optional(),id:z.int().positive().optional()}).parse(args), found = thread ?? threadOf(path,id), mails = found ? once(inThread.all(path,found)).slice(-300) : []
+      const {thread,id} = z.strictObject({thread:z.string().max(1000).optional(),id:z.int().positive().optional()}).parse(args), found = thread ?? threadOf(path,id), sources = new Map(accounts.all(path).map(a => [a.id,a])), mails = found ? once(inThread.all(path,found)).slice(-300) : []
       check(mails.length,'This email is no longer here')
-      return {thread:found,subject:title(mails[0].subject),mails:mails.map(({id,account,at,sender,people,subject,text,quoted,files}) => ({id,account,at,from:JSON.parse(sender),...JSON.parse(people),subject,text,quoted,files:JSON.parse(files).map(({name,size}) => ({name,size}))}))}
+      return {thread:found,subject:title(mails[0].subject),mails:mails.map(({id,account,at,sender,people,subject,text,quoted,files}) => ({id,account,at,from:JSON.parse(sender),...JSON.parse(people),subject,text,quoted,files:JSON.parse(files).map(({name,size,part}) => ({name,size,open:Boolean(part)})),original:!service(sources.get(account) || {host:''})}))}
     }
   }
 
   return {
     reads,
     async add(path,me,args) {
-      const parsed = z.strictObject({address:z.string().trim().toLowerCase().max(200).regex(/^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/),password:z.string().min(1).max(500),host:z.string().trim().toLowerCase().max(200).regex(/^[a-z0-9.-]*$/).optional(),user:z.string().trim().max(200).optional()}).safeParse(args)
+      const parsed = z.strictObject({address:z.string().trim().toLowerCase().max(200).regex(/^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/),password:z.string().min(1).max(500),host:z.string().trim().max(200).regex(/^([a-z0-9.-]*|https:\/\/[a-z0-9.-]+\/[\w/.-]*)$/i).optional(),user:z.string().trim().max(1000).optional()}).safeParse(args)
       check(parsed.success,'Check the address and the server')
-      const {address,password} = parsed.data, host = parsed.data.host || await serverOf(address), a = {path,address,host,port:own(host) ? 1143 : 993,user:parsed.data.user || address}
-      const client = open({...a,password})
+      const {address,password} = parsed.data, host = parsed.data.host || await serverOf(address), a = {path,address,host,port:local(host) ? 1143 : 993,user:parsed.data.user || address}
+      check(!service(a) || (listed(a).length && listed(a).every(who => who.includes('@')) && a.user !== address),'Enter the addresses whose emails belong here as the user name, separated by commas')
+      const client = service(a) ? {connect:() => call({...a,password},'search_mail',{limit:1})} : open({...a,password})
       client.on?.('error',() => {})
-      try { await client.connect(); await foldersOf(client,a) }
+      try { await client.connect(); if (!service(a)) await foldersOf(client,a) }
       catch (e) { throw new Refused(e.authenticationFailed ? 'The mail server refused this. Many providers want an app password here, not your normal one' : 'Cannot reach '+host+'. Enter the IMAP server of your provider') }
       finally { await client.logout?.().catch(() => client.close?.()) }
       db.prepare(`INSERT INTO mail_accounts(path,address,host,port,user,secret,person) VALUES(?,?,?,?,?,?,?)
@@ -242,7 +284,7 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
     },
     renamed:(path,from,to) => db.prepare('UPDATE mail_accounts SET person=? WHERE path=? AND person=?').run(to,path,from),
     has:(path,id) => Boolean(threadOf(path,id)),
-    summary:path => ({accounts:accounts.all(path).map(a => ({id:a.id,address:a.address,person:a.person,state:state.get(a.id) ?? 'Reading'})),
+    summary:path => ({accounts:accounts.all(path).map(a => ({id:a.id,address:a.address,own:own(a),person:a.person,state:state.get(a.id) ?? 'Reading'})),
       last:db.prepare('SELECT COALESCE(MAX(id),0) AS n FROM mails WHERE path=?').get(path).n}),
     // For the task it is attached to, or a text that mentions it.
     cards:(path,list) => list.map(({id,whole}) => {
@@ -257,6 +299,7 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
     async fetch(path,id,n) {
       const m = db.prepare('SELECT * FROM mails WHERE path=? AND id=?').get(path,id), a = m && account.get(m.account)
       check(a,'This email is no longer here')
+      check(!service(a),'Only in your mail program')
       const file = n === undefined ? undefined : JSON.parse(m.files)[n]
       check(n === undefined || file)
       return visit(a,async (client,look) => {

@@ -137,6 +137,7 @@ Good to know:
 - The server needs to reach your mail provider on port 993.
 - Proton Mail has no direct access. Run [Proton Mail Bridge](https://proton.me/mail/bridge) on the same computer as the board, and enter `127.0.0.1` as the server, with the user name and password that Bridge shows.
 - Outlook and Microsoft 365 no longer let programs in with a password. Forward such an inbox to another account.
+- A mail service for agents can be a source too, if it speaks MCP and has the tools `search_mail` and `read_mail`. Under **Server and user name**, enter its `https://` address as the server and the addresses whose emails belong on the board as the user name, separated by commas. The password is its token. All other emails in it are ignored. Files and originals stay in your mail program.
 - Passwords are stored encrypted. The key is in `mail.key` next to the database and not in the backups, so after a restore on a new computer you sign in again. The backups do contain the emails.
 - The text of an email is stored on the board, files and the original are fetched when somebody opens them. Pictures from the internet are never loaded, so senders don't learn that you read it.
 

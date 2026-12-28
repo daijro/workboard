@@ -279,7 +279,7 @@ main:has(#mail){padding:0}
 .mail summary::-webkit-details-marker{display:none}
 .mail details .words{margin-top:8px;padding-left:12px;border-left:2px solid var(--edge);color:var(--quiet)}
 .files{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.files a{padding:6px 10px;border:1px solid var(--edge);background:var(--surface);text-decoration:none}
+.files>*{padding:6px 10px;border:1px solid var(--edge);background:var(--surface);text-decoration:none}
 .files a:hover{border-color:#444}
 .tools{position:absolute;top:-12px;right:20px;display:flex;background:var(--surface);border:1px solid var(--edge);opacity:0}
 .mail:hover .tools,.tools:focus-within{opacity:1}
