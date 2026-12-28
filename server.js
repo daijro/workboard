@@ -139,6 +139,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   // A missing picture is no reason for a board to stay down.
   const hasIcon = Boolean(iconType) && existsSync(shared.icon)
   if (shared?.icon && !hasIcon) console.error('No icon in the browser tab. It must be an existing .svg, .png, .ico or .webp file: '+shared.icon)
+  // What a connected board shows next to a task we share with it.
+  const picture = hasIcon && readFileSync(shared.icon), logo = picture && picture.length < 75000 && {hash:createHash('sha256').update(picture).digest('hex').slice(0,16),data:`data:${iconType};base64,${picture.toString('base64')}`}
   const login=locked && lockedLogin(db)
   const hosted = shared && !locked, tailnet = hosted && shared.tailscale
   const keys = hosted && !tailnet && (accessKeys || createRemoteJWKSet(new URL('/cdn-cgi/access/certs',shared.issuer)))
@@ -285,7 +287,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           const payload = await read(req,24 * 1024 * 1024)
           check(req.method === 'POST' && payload.method === 'exchange')
           let answer
-          try { answer = {result:transact(path,p => exchange(p,linkFor(p,req.headers.authorization) || check(false),payload.params))} }
+          try { answer = {result:transact(path,p => exchange(p,linkFor(p,req.headers.authorization) || check(false),payload.params,{logo:logo || undefined,url:hosted ? shared.origin+path : undefined}))} }
           catch (e) { if (!(e instanceof Refused)) throw e; answer = {error:{code:-32000,message:e.message}} }
           heard.set(path+link.name,now)
           return reply(req,res,'application/json',JSON.stringify({jsonrpc:'2.0',id:payload.id ?? null,...answer}))

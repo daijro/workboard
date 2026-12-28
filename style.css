@@ -105,6 +105,10 @@ main:has(#lanes){flex:1;min-height:0;display:flex;flex-direction:column}
 .tile{display:grid;gap:8px;width:100%;height:auto;padding:12px;text-align:left;white-space:normal;background:var(--surface);border-color:var(--line);color:var(--soft)}
 .tile b{line-height:1.4}
 .lock{color:var(--quiet)}
+.logo{display:inline-block;width:16px;height:16px;background:center/contain no-repeat;vertical-align:-3px;flex:none}
+button>.logo{margin-right:7px}
+b>.logo,.step button>.logo{margin:0}
+.notice>.logo,.ref>.logo,span[title]>.logo{margin-right:4px}
 .lock .icon{width:.95em;height:.95em;margin:0;vertical-align:-.1em}
 .why{font-size:13px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .tile .spread{align-items:flex-end}

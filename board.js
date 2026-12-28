@@ -240,7 +240,7 @@ export function withNews(p,me,result) {
   return news.length ? {...result,news} : result
 }
 
-function stage(p,item,me) {
+export function stage(p,item,me) {
   const all = children(p,item)
   if (!all.length) return item.stage
   // Steps this reader cannot see never influence what they are told, beyond that some exist.
@@ -334,7 +334,7 @@ export function view(p,me) {
   const docs = about(p,ids).map(({text,...d}) => d)
   // Only the site draws pictures. Agents get the names.
   const faces = byHand(me) ? (p.faces || []).filter(f => items.some(i => [i.owner,...(i.workers || [])].some(a => a?.person === f.person && a.agent === f.agent))) : undefined
-  const links = (p.links || []).map(({name,person}) => ({name,person}))
+  const links = (p.links || []).map(({name,person,logo,url,items}) => ({name,person,url,items,...(byHand(me) && logo && {logo:logo.data})}))
   return { seesConfidential:cleared(p,me), links, faces, agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
     workload:workload(p,items), suggestions }
 }

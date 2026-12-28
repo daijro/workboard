@@ -1263,8 +1263,14 @@ test('A shared task is one piece of work on two boards',()=>{
   const here=()=>view(p,mira).items.find(i=>i.id===id), there=()=>view(q,mira).items[0]
   assert.equal(there().title,'Farm')
   assert.equal(there().sharedWith,'Harbour')
-  assert.equal(there().context,'See item 2 on the other board and web #9')
+  // What it mentions arrives with title and status, and finds its way back.
+  assert.equal(there().context,'See Harbour#2 and web #9')
+  assert.deepEqual(q.links[0].items,{2:{title:'Private giraffe plan',stage:'Open'}})
+  human(p,mira,'edit_task',{id:2,confidential:true}); sync()
+  assert.equal(JSON.stringify(q.links[0].items),'{"2":{}}')
   assert.doesNotMatch(JSON.stringify(q),/giraffe/i)
+  human(q,mira,'edit_task',{id:1,scope:['C/labels'],context:'See Harbour#2, web #9 and #1'}); sync()
+  assert.equal(here().context,'See #2, web #9 and #'+id)
   // Mira keeps it on the first board. On the second she may take it, Zed may not.
   assert.deepEqual(there().keptBy,['Mira · Harbour'])
   assert.throws(()=>human(q,zed,'claim',{id:1}),/Kept by Mira on Harbour/)
@@ -1292,6 +1298,17 @@ test('A shared task is one piece of work on two boards',()=>{
   assert.equal(there().completedBy.person,'Mira · Harbour')
   assert.match(q.activity.at(-1).text+q.activity.at(-2).text,/All green/)
   assert.equal(view(q,mira).workload.length,3)
+  // Each board's logo crosses once, and only people get to see it.
+  const logo={hash:'1',data:'data:image/svg+xml;base64,PHN2Zy8+'}, own={logo,url:'https://board.example.org/a/b/'}
+  assert.equal(exchange(p,p.links[0],{},own).logo.data,undefined)
+  const sent=exchange(p,p.links[0],{got:q.links[0].got||0},own)
+  assert.equal(sent.logo.data,logo.data)
+  assert.equal(exchange(p,p.links[0],exchange(q,q.links[0],sent),own).logo.data,undefined)
+  assert.equal(view(q,mira).links[0].logo,logo.data)
+  assert.equal(view(q,mira).links[0].url,own.url)
+  assert.throws(()=>exchange(q,q.links[0],{url:'javascript:alert(1)//'}),/Not a message/)
+  assert.equal(view(q,scout).links[0].logo,undefined)
+  assert.throws(()=>exchange(q,q.links[0],{logo:{hash:'2',data:'https://example.org/x.svg'}}),/Not a message/)
   // Nothing changes any more once both agree.
   const before=JSON.stringify([p,q]); later(); sync(); assert.equal(JSON.stringify([p,q]),before)
 })

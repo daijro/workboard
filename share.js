@@ -3,7 +3,7 @@
 // People of the other board are called “Mira · Orchard” here. No name on this board can look like that, so they never get anyone's rights.
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { check, canRead, children, clear, get, moved, record, web } from './board.js'
+import { check, canRead, children, clear, get, moved, record, stage, web } from './board.js'
 
 const fields = ['title','context','doneWhen','points']
 const words = z.string().max(20000), name = z.string().trim().min(1).max(80), time = z.number().nonnegative()
@@ -18,6 +18,12 @@ const message = z.object({
   })).max(1000).default([]),
   notes:z.array(z.object({n:z.int().positive(),key:z.uuid(),at:time,by:someone,text:words})).max(200).default([]),
   gone:z.array(z.uuid()).max(5000).default([]),
+  // The board's own icon. It is sent only to a board that does not hold it yet.
+  logo:z.object({hash:z.string().max(64),data:z.string().max(100000).regex(/^data:image\/(svg\+xml|png|webp|x-icon);base64,[A-Za-z0-9+/]+={0,2}$/).optional()}).optional(),
+  holds:z.string().max(64).optional(),
+  url:z.url({protocol:/^https$/}).max(300).optional(),
+  // Items of theirs that a shared text mentions.
+  named:z.array(z.object({n:z.int().positive(),title:z.string().max(200).optional(),stage:z.string().max(40).optional()})).max(5000).optional(),
   got:z.int().nonnegative().optional()
 })
 
@@ -28,10 +34,16 @@ const theirs = i => Boolean(i.owner?.thread.startsWith(i.shared.with+'/'))
 const linkTo = (p,name) => p.links?.find(l => l.name === name)
 const sharedWith = (p,name) => p.items.filter(i => !i.removed && i.shared?.with === name)
 
-// Numbers mean something else on the other board. A shared item is named by its key, any other by words.
+const literal = text => text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+
+// Numbers mean something else on the other board. A shared item is named by its key. Any other one arrives as “Orchard#12”, and its title and status are told along.
 function outgoing(p,text,link) {
-  const point = i => i?.shared?.with === link && !i.removed ? '#'+i.shared.key : 'item '+i.id+' on the other board'
-  return text.replace(/(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/g,(raw,before,n) => {
+  const point = i => {
+    if (i.shared?.with === link.name && !i.removed) return '#'+i.shared.key
+    if (!(link.told ??= []).includes(i.id)) link.told.push(i.id)
+    return `{{mine:${i.id}}}`
+  }
+  return text.replace(new RegExp('(?<!\\w)'+literal(link.name)+'#(\\d+)\\b','g'),'{{yours:$1}}').replace(/(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/g,(raw,before,n) => {
     const item = get(p,Number(n)), other = before && (/[-./]/.test(before) || Object.keys(p.repos).some(repo => repo.toLowerCase() === before.toLowerCase()))
     return item && !other ? (before ? before+' ' : '')+point(item) : raw
   }).replace(/\bstep (\d+)\b/gi,(raw,n) => {
@@ -42,7 +54,9 @@ function outgoing(p,text,link) {
 const incoming = (p,text,link) => text.replace(/#([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/g,(raw,key) => {
   const item = sharedWith(p,link).find(i => i.shared.key === key)
   return item ? '#'+item.id : 'another item'
-})
+}).replace(/\{\{(mine|yours):(\d+)\}\}/g,(raw,whose,n) => (whose === 'mine' ? link : '')+'#'+n)
+// Someone who is on neither side: sees nothing confidential.
+const outsider = {person:'',agent:'',thread:''}
 
 const textOf = i => Object.fromEntries(fields.map(f => [f,i[f] || (f === 'points' ? null : '')]))
 const waits = ['Paused','Blocked']
@@ -187,10 +201,13 @@ const said = a => a.action === 'note' ? a.text : ['handoff','finish'].includes(a
   (a.action === 'finish' ? 'Finished.' : 'Handed over.')+Object.entries(labels).filter(([key]) => a[key]).map(([key,label]) => '\n'+label+': '+a[key]).join('') : undefined
 
 // Takes in what the other board sent, and answers with everything we share with it.
-export function exchange(p,link,input) {
+export function exchange(p,link,input,own = {}) {
   const parsed = message.safeParse(input ?? {}), now = Date.now()
   check(parsed.success,'Not a message from a board')
-  const {items,notes,gone,got} = parsed.data, mine = () => sharedWith(p,link.name), find = key => mine().find(i => i.shared.key === key)
+  const {items,notes,gone,got,holds} = parsed.data, mine = () => sharedWith(p,link.name), find = key => mine().find(i => i.shared.key === key)
+  if (parsed.data.logo?.data) link.logo = parsed.data.logo
+  if (parsed.data.url) link.url = parsed.data.url
+  if (parsed.data.named) link.items = Object.fromEntries(parsed.data.named.map(({n,title,stage}) => [n,{title,stage}]))
   for (const card of mine()) for (const i of children(p,card)) if (!i.shared && !i.confidential && !i.unshared) start(p,i,link.name,now)
   for (const i of mine()) refresh(p,i,now)
   for (const key of gone) {
@@ -222,13 +239,16 @@ export function exchange(p,link,input) {
     link.got = Math.max(link.got || 0,n.n)
   }
   const send = mine()
-  return {
+  const answer = {
     items:send.map(i => ({key:i.shared.key,...(get(p,i.parent)?.shared?.with === link.name && {parent:get(p,i.parent).shared.key}),
-      text:Object.fromEntries(fields.map(f => [f,typeof i.shared.text[f] === 'string' ? outgoing(p,i.shared.text[f],link.name) : i.shared.text[f]])),textAt:i.shared.textAt,
-      status:(s => s ? {...s,reason:outgoing(p,s.reason,link.name),progress:outgoing(p,s.progress,link.name)} : null)(statusOf(p,i)),
+      text:Object.fromEntries(fields.map(f => [f,typeof i.shared.text[f] === 'string' ? outgoing(p,i.shared.text[f],link) : i.shared.text[f]])),textAt:i.shared.textAt,
+      status:(s => s ? {...s,reason:outgoing(p,s.reason,link),progress:outgoing(p,s.progress,link)} : null)(statusOf(p,i)),
       kept:i.owner || i.stage === 'Done' ? [] : i.assignees,statusAt:i.shared.statusAt,heldAt:i.shared.heldAt})),
     notes:got === undefined ? [] : p.activity.map((a,n) => ({a,n:n+1})).filter(({a,n}) => n > got && said(a) && !a.from && send.some(i => i.id === a.id && n > i.shared.from))
-      .slice(0,200).map(({a,n}) => ({n,key:get(p,a.id).shared.key,at:a.at,by:{person:a.actor.person,agent:a.actor.agent},text:outgoing(p,said(a),link.name)})),
-    gone:[...left],got:link.got || 0
+      .slice(0,200).map(({a,n}) => ({n,key:get(p,a.id).shared.key,at:a.at,by:{person:a.actor.person,agent:a.actor.agent},text:outgoing(p,said(a),link)})),
+    gone:[...left],got:link.got || 0,holds:link.logo?.hash,url:own.url,
+    ...(own.logo && {logo:{hash:own.logo.hash,...(got !== undefined && holds !== own.logo.hash && {data:own.logo.data})}})
   }
+  answer.named = (link.told || []).map(n => ({n,...(canRead(p,get(p,n),outsider) && {title:get(p,n).title,stage:stage(p,get(p,n),outsider)})}))
+  return answer
 }

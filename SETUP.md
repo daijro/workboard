@@ -141,6 +141,8 @@ node link.mjs links.json
 - Progress, comments and handoffs cross from then on. Earlier ones stay where they are, and so do points of order, tags, links, faces and decisions.
 - If the other board already has the same task, open the copy that arrived and choose **Is this already on the board?**. The two become one.
 - If two people claim it in the same moment, the first claim stays.
+- If a shared task mentions another item, like #12, the other board shows that item's title and status, with a link to it. Confidential items stay nameless.
+- A shared task shows the logo of the other board. That is the `icon` from its configuration.
 - People of the other board appear with its name, like “Mira · Orchard”, and have no rights on yours.
 - While the program is not running, both boards go on by themselves and catch up later. A shared task says so when they are out of step.
 - A connection's token can do nothing but exchange shared tasks. Whoever runs the other board controls what it sends, so connect only boards you trust.

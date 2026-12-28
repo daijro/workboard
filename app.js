@@ -61,20 +61,35 @@ function faces(i) {
 const facts = list => esc(list.filter(Boolean).join(' · '))
 // Sits behind a title. The words are there for a mouse and for screen readers.
 const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('lock')}</span>` : ''
-const joint = i => i.sharedWith ? `&nbsp;<span class="lock" role="img" aria-label="Shared with ${esc(i.sharedWith)}" title="Shared with ${esc(i.sharedWith)}">${icon('share-2')}</span>` : ''
+// The logo of the other board, or the general sign if it has none. The picture itself is set once, in render.
+const crest = (name,label='') => {
+  const n=board.links.findIndex(l=>l.name===name)
+  return board.links[n]?.logo ? `<span class="logo" style="background-image:var(--logo${n})" ${label?`role="img" aria-label="${esc(label)}" title="${esc(label)}"`:'aria-hidden="true"'}></span>` :
+    label ? `<span class="lock" role="img" aria-label="${esc(label)}" title="${esc(label)}">${icon('share-2')}</span>` : icon('share-2')
+}
+const joint = i => i.sharedWith ? '&nbsp;'+crest(i.sharedWith,'Shared with '+i.sharedWith) : ''
 const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
 // Leads to another item: its main task opens, scrolled to the step.
 const ref = (i,label=i.title) => `<a class="ref" href="#${i.id}" data-do="find" data-id="${i.id}" title="${esc(i.number?'Step '+i.number:'#'+i.id)}${label===i.title?'':' · '+esc(i.title)}">${esc(label)}</a>`
 const quoted = i => '“'+esc(i.title)+'”'
 // Texts say "step 26", "steps 5 to 9" or "#26". Nobody knows those by heart, so show the title. Takes escaped text. "web #26" means a pull request.
 function refs(text,show=ref) {
-  const step=n=>board.items.find(i=>i.number===n)
-  return text.replace(/\bsteps (\d+(?:(?:, | and | or | to )\d+)+)|\bstep (\d+)\b|(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/gi,(raw,many,one,before,id)=>{
+  const step=n=>board.items.find(i=>i.number===n), names=board.links.map(l=>esc(l.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|') || '(?!)'
+  return text.replace(new RegExp(`(?<!\\w)(${names})#(\\d+)\\b|`+/\bsteps (\d+(?:(?:, | and | or | to )\d+)+)|\bstep (\d+)\b|(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/.source,'gi'),(raw,there,far,many,one,before,id)=>{
+    if (there) return abroad(there,far,show) || raw
     if (many) return show===ref ? 'steps '+many.replace(/\d+/g,n=>step(n)?ref(step(n),n):n) : raw
     if (one) return step(one) ? show(step(one)) : raw
     const other=before && (/[-./]|^(PR|pull|request|issue|issues)$/i.test(before) || Object.keys(board.repos).some(repo=>repo.toLowerCase()===before.toLowerCase()))
     return item(Number(id)) && !other ? (before?before+' ':'')+show(item(Number(id))) : raw
   })
+}
+// An item of a board we share tasks with. It opens over there, for those who may.
+function abroad(name,n,show) {
+  const l=board.links.find(l=>esc(l.name)===name), i=l?.items?.[n]
+  if (!i) return
+  if (show!==ref) return i.title ? '“'+esc(i.title)+'”' : ''
+  const words=`${crest(l.name)}${esc(i.title || 'A confidential item')}`, tip=esc([l.name+' #'+n,i.stage].filter(Boolean).join(' · '))
+  return l.url && i.title ? `<a class="ref" target="_blank" rel="noreferrer" href="${esc(l.url)}#${n}" title="${tip}">${words}</a>` : `<span title="${tip}">${words}</span>`
 }
 // The same for finished HTML. Links and code stay as they are.
 const refsIn = html => html.replace(/<(a|code|pre)\b[\s\S]*?<\/\1>|<[^>]+>|[^<]+/g,part=>part[0]==='<' ? part : refs(part))
@@ -407,7 +422,7 @@ function agentsPage() {
     ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"')+
       '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, hide it</option><option value="yes">Yes</option></select></label>','Create token')}
     <section><h2>Other boards</h2><p>Share single tasks with another organisation’s board. Connect the two once, with a token from each.</p>
-    ${all(board.links,l=>`<div class="line"><span>${esc(l.name)} <small>${l.late?'<span class="warn">Not heard of for ten minutes</span>':'In step'} · connected by ${esc(l.person)}</small></span>${l.person===board.me.person?button('Disconnect','disconnect',l.name):''}</div>`)}
+    ${all(board.links,l=>`<div class="line"><span>${crest(l.name)} ${esc(l.name)} <small>${l.late?'<span class="warn">Not heard of for ten minutes</span>':'In step'} · connected by ${esc(l.person)}</small></span>${l.person===board.me.person?button('Disconnect','disconnect',l.name):''}</div>`)}
     ${form('connect',field('board','Name of the other board','','text','required maxlength="64"'),'Create token')}</section>
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
 }
@@ -421,6 +436,7 @@ function render() {
   const active=document.activeElement
   const cursor=active.selectionStart
   topBar(board.me.person)
+  board.links.forEach((l,n)=>document.documentElement.style.setProperty('--logo'+n,l.logo?`url("${l.logo}")`:'none'))
   if (tab==='Board') boardPage()
   if (tab==='Activity') main.innerHTML='<div class="reading"><h1>Activity</h1>'+activity(board.activity)+'</div>'
   if (tab==='Agents') {
@@ -496,7 +512,7 @@ function stepRow(c) {
   const why=c.stage==='Done' ? '' : waiting(c.blockedBy.filter(b=>!waits.includes(b)))
   return `<li class="step" data-do="open" data-id="${c.id}" style="--tone:${colors[state(c)]}">
     <span class="dot" role="img" aria-label="${esc(state(c))}">${mark(marks[state(c)])}</span>
-    <div><button data-do="open" data-id="${c.id}">${esc(c.title)}${lock(c)}</button>
+    <div><button data-do="open" data-id="${c.id}">${esc(c.title)}${lock(c)}${joint(c)}</button>
       <div class="note">${why?refs(esc(why)):refsIn(c.progressHtml || c.contextHtml || '')}</div></div>
     <small><span class="who">${esc(claim(c))}${faces(c)}</span>${waits.length?`<span class="waits">${mark(clock)} Waiting on ${waits.slice(0,2).map(n=>titled(c,n)).join(', ')+(waits.length>2?` and ${waits.length-2} more`:'')}</span>`:''}</small></li>`
 }
@@ -520,7 +536,7 @@ function detail(id,refresh=false) {
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
-    ${i.sharedWith?`<p class="notice">Shared with ${esc(i.sharedWith)}. ${board.links.find(l=>l.name===i.sharedWith)?.late?'<span class="warn">The boards are out of step right now.</span>':'People there see its title, description, progress and comments.'}</p>`:''}
+    ${i.sharedWith?`<p class="notice">${crest(i.sharedWith)} Shared with ${esc(i.sharedWith)}. ${board.links.find(l=>l.name===i.sharedWith)?.late?'<span class="warn">The boards are out of step right now.</span>':'People there see its title, description, progress and comments.'}</p>`:''}
     ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span title="${signed(a)}">${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
     ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('chevron-left')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${refsIn(i.contextHtml)}</div>`:''}
@@ -541,7 +557,7 @@ function detail(id,refresh=false) {
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
     ${author && !i.sharedWith?button(i.confidential?'Make visible':'Make confidential','private',id,'',icon(i.confidential?'lock-open':'lock')):''}
     ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id,'',icon(i.hideTitle?'eye':'eye-off')):''}
-    ${i.sharedWith?button('Stop sharing','unshare',id):i.confidential?'':all(board.links,l=>button('Share with '+l.name,'share',id+'/'+l.name))}
+    ${i.sharedWith?button('Stop sharing','unshare',id):i.confidential?'':all(board.links,l=>button('Share with '+l.name,'share',id+'/'+l.name,'',crest(l.name)))}
     ${author?button('Remove','remove-item',id,'danger'):''}
     </div>
     ${i.sharedWith?`<details><summary>Is this already on the board?</summary><p>Pick the one that was here before. It goes on with the shared title and description, and this copy disappears.</p>
