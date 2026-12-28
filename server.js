@@ -11,7 +11,8 @@ import { chmodSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
-import { identify, web, human, join } from './members.js'
+import { identify, linkFor, web, human, join } from './members.js'
+import { exchange } from './share.js'
 import { tools, instructions, check, cleared, seat, record, Refused, expire, run, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
@@ -73,7 +74,7 @@ function tailscaleLogin(address) {
 }
 
 // What an agent needs to work here, so that new members need no access to our repository.
-export const kit = ['stdio.mjs','watch.mjs','bb-workers.mjs',...readdirSync('skills').map(name => 'skills/'+name+'/SKILL.md')]
+export const kit = ['stdio.mjs','watch.mjs','link.mjs','bb-workers.mjs',...readdirSync('skills').map(name => 'skills/'+name+'/SKILL.md')]
 const skills = createHash('sha256').update(kit.filter(file => file.startsWith('skills/')).map(file => file+readFileSync(file)).join()).digest('hex').slice(0,12)
 
 export function openProjects(file,shared) {
@@ -146,6 +147,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       if (i.progress) i.progressHtml=markdown.render(i.progress)
       if (i.context) i.contextHtml=markdown.render(i.context)
     }
+    for (const l of result.links) l.late = Date.now() - (heard.get(path+l.name) || started) > 600000
     return Object.assign(result,{local:!shared,access:keys ? 'cloudflare' : tailnet ? 'tailscale' : false,brand,version,sharedDocs:projects[path].sharedDocs === true})
   }
   const version = existsSync('VERSION') ? readFileSync('VERSION','utf8').trim() : undefined
@@ -193,6 +195,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
     return {...site,pages:[...site.pages],groups:[...site.groups]}
   }
 
+  // When each connected board was last heard of. Not stored, it would write to the disk all day.
+  const heard = new Map(), started = Date.now()
   const rates = new Map()
   const server = vite?.httpServer || createServer()
   const handle = async (req,res) => {
@@ -266,7 +270,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       }
       const isMcp = route === 'mcp'
       if (isMcp) {
-        const actor = identify(JSON.parse(load.get(path).state),req.headers.authorization,!shared)
+        const state = JSON.parse(load.get(path).state), link = linkFor(state,req.headers.authorization)
+        const actor = link ? {thread:link.name+'/'} : identify(state,req.headers.authorization,!shared)
         const key = path+(actor?.thread || '')
         const now = Date.now()
         let rate = rates.get(key)
@@ -276,6 +281,15 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         }
         if (++rate.count>120) return res.writeHead(429,{'Retry-After':Math.ceil((rate.until-now)/1000)}).end()
         if (!actor) return res.writeHead(401).end()
+        if (link) {
+          const payload = await read(req,24 * 1024 * 1024)
+          check(req.method === 'POST' && payload.method === 'exchange')
+          let answer
+          try { answer = {result:transact(path,p => exchange(p,linkFor(p,req.headers.authorization) || check(false),payload.params))} }
+          catch (e) { if (!(e instanceof Refused)) throw e; answer = {error:{code:-32000,message:e.message}} }
+          heard.set(path+link.name,now)
+          return reply(req,res,'application/json',JSON.stringify({jsonrpc:'2.0',id:payload.id ?? null,...answer}))
+        }
       }
       if (req.method === 'POST' && route === 'logout') {
         if (locked) login.logout(cookie)

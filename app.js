@@ -17,7 +17,7 @@ const when = time => new Date(time).toLocaleString([], {month:'short',day:'numer
 // One icon per action, for its button and for the form behind it.
 const glyphs={new:'plus',part:'plus',draft:'plus',create_task:'plus',register:'plus',claim:'hand',progress:'send',finish:'check',edit_task:'check',rename:'check',publish:'check',apply:'check',draft_docs:'check',
   handoff:'arrow-right-left',hold:'pause',move:'ban',release:'globe',edit:'pencil',answer:'reply',note:'message-square',remove:'x',revoke:'ban','remove-item':'trash-2',discard:'trash-2',reserve:'user-check',access:'user-plus',
-  title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',private:'lock',view:'square-kanban',steps:'list',guide:'compass',...tabIcons}
+  title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',share:'share-2',unshare:'unlink',same:'merge',connect:'link',disconnect:'unlink',private:'lock',view:'square-kanban',steps:'list',guide:'compass',...tabIcons}
 const glyph = action => glyphs[action] ? icon(glyphs[action]) : ''
 const button = (label,action,id='',cls='',sign=glyph(action)) => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${/ref|line/.test(cls)?'':sign}${esc(label)}</button>`
 const field = (name,label,value='',type='text',extra='required') => `<label>${esc(label)}${type==='area'
@@ -30,7 +30,7 @@ const mark = path => `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" st
 const clock = 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 5v3.2l2 1.3'
 const marks = {Open:'M8 7.5v1',Done:'M4 8.3l2.7 2.7L12 5.5','In progress':'M6 4.5l5 3.5-5 3.5z',Blocked:clock,Paused:'M6 5v6M10 5v6',Review:'M8 4l4 4-4 4-4-4z','Needs user':'M6 6.3a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6 1M8 11.4v.2'}
 const points = i => i.points ? i.points+(i.points===1?' point':' points') : ''
-const holders = i => i.owner ? [i.owner.person] : i.assignees
+const holders = i => i.owner ? [i.owner.person] : i.assignees.length ? i.assignees : i.keptBy || []
 const claim = i => i.stage==='Done' ? '' : holders(i).length ? 'Claimed by '+holders(i).join(' and ') : 'Unclaimed'
 // Counts the unfinished steps: "3/10 claimed by daijro, 2/10 by Mira, 5 unclaimed".
 function claims(steps) {
@@ -61,6 +61,7 @@ function faces(i) {
 const facts = list => esc(list.filter(Boolean).join(' · '))
 // Sits behind a title. The words are there for a mouse and for screen readers.
 const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('lock')}</span>` : ''
+const joint = i => i.sharedWith ? `&nbsp;<span class="lock" role="img" aria-label="Shared with ${esc(i.sharedWith)}" title="Shared with ${esc(i.sharedWith)}">${icon('share-2')}</span>` : ''
 const badge = i => `<span class="state" style="color:${colors[state(i)]}">${esc(state(i))}</span>`
 // Leads to another item: its main task opens, scrolled to the step.
 const ref = (i,label=i.title) => `<a class="ref" href="#${i.id}" data-do="find" data-id="${i.id}" title="${esc(i.number?'Step '+i.number:'#'+i.id)}${label===i.title?'':' · '+esc(i.title)}">${esc(label)}</a>`
@@ -212,7 +213,7 @@ function tile(i) {
   const above = [steps && i.parent && item(i.parent)?.title,i.number && 'Step '+i.number]
   return `<div class="slot" data-id="${i.id}"><button class="tile" data-do="open" data-id="${i.id}">
     ${above.some(Boolean)?`<small>${facts(above)}</small>`:''}
-    <span class="head"><b>${esc(i.title)}${lock(i)}</b>${faces(i)}</span>
+    <span class="head"><b>${esc(i.title)}${lock(i)}${joint(i)}</b>${faces(i)}</span>
     ${list.length?`<span class="meter">${all(stages.toReversed(),s=>{
       const n=list.filter(c=>lane(c)===s).length
       return n?`<i style="flex:${n};background:${s==='Open'?'var(--edge)':colors[s]}"></i>`:''
@@ -405,6 +406,9 @@ function agentsPage() {
     ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'sees confidential work' : 'confidential work hidden'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread,'',icon(a.confidential?'eye-off':'eye'))}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
     ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"')+
       '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, hide it</option><option value="yes">Yes</option></select></label>','Create token')}
+    <section><h2>Other boards</h2><p>Share single tasks with another organisation’s board. Connect the two once, with a token from each.</p>
+    ${all(board.links,l=>`<div class="line"><span>${esc(l.name)} <small>${l.late?'<span class="warn">Not heard of for ten minutes</span>':'In step'} · connected by ${esc(l.person)}</small></span>${l.person===board.me.person?button('Disconnect','disconnect',l.name):''}</div>`)}
+    ${form('connect',field('board','Name of the other board','','text','required maxlength="64"'),'Create token')}</section>
     <section><h2>Import and export</h2><div class="row">${button('Import steps','import')}${button('Export Markdown','markdown')}${button('Export JSON','export')}</div></section>${board.version?`<p><small>Version ${esc(board.version)}</small></p>`:''}</div>`
 }
 function topBar(person) {
@@ -413,7 +417,7 @@ function topBar(person) {
 }
 function render() {
   if (dragging) return
-  const agentDraft=main.querySelector('form[data-action=register]')
+  const typing=[...main.querySelectorAll('form[data-action=register],form[data-action=connect]')]
   const active=document.activeElement
   const cursor=active.selectionStart
   topBar(board.me.person)
@@ -421,7 +425,7 @@ function render() {
   if (tab==='Activity') main.innerHTML='<div class="reading"><h1>Activity</h1>'+activity(board.activity)+'</div>'
   if (tab==='Agents') {
     agentsPage()
-    if (agentDraft) main.querySelector('form').replaceWith(agentDraft)
+    for (const form of typing) main.querySelector(`form[data-action=${form.dataset.action}]`).replaceWith(form)
   }
   if (tab==='Guide') guidePage()
   if (tab==='Docs') docsPage()
@@ -503,7 +507,8 @@ function detail(id,refresh=false) {
   const history=board.activity.filter(a=>a.id===i.id)
   const hand=history.findLast(a=>a.action==='handoff')
   const author=i.author.person===board.me.person
-  const eligible=!i.group && !i.owner && i.stage!=='Done' && !i.blockedBy.length && (!i.assignees.length || i.assignees.includes(board.me.person))
+  const eligible=!i.group && !i.owner && i.stage!=='Done' && !i.blockedBy.length && (!i.assignees.length || i.assignees.includes(board.me.person)) &&
+    (!i.keptBy?.length || i.keptBy.includes(board.me.person+' · '+i.sharedWith))
   const agents=board.agents.filter(a=>a.person===board.me.person)
   const targets=[...board.people.map(person=>({person})),...board.agents]
   const scroll=dialog.scrollTop, draft=dialog.querySelector('[name=text]')?.value || ''
@@ -515,6 +520,7 @@ function detail(id,refresh=false) {
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
       <small>${facts([list.length && `${done} of ${list.length} done`,i.number && 'Step '+i.number,points(i),i.scope.join(', '),list.length ? claims(list) : claim(i),i.until && 'until '+when(i.until)])}</small></div>
+    ${i.sharedWith?`<p class="notice">Shared with ${esc(i.sharedWith)}. ${board.links.find(l=>l.name===i.sharedWith)?.late?'<span class="warn">The boards are out of step right now.</span>':'People there see its title, description, progress and comments.'}</p>`:''}
     ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span title="${signed(a)}">${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
     ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('chevron-left')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${refsIn(i.contextHtml)}</div>`:''}
@@ -533,10 +539,13 @@ function detail(id,refresh=false) {
     ${!i.group && i.stage!=='Done' && holders(i).includes(board.me.person)?button('Open to others','release',id):''}
     ${author && !i.parent && !i.owner && i.stage!=='Done'?button('Add step','part',id):''}
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
-    ${author?button(i.confidential?'Make visible':'Make confidential','private',id,'',icon(i.confidential?'lock-open':'lock')):''}
+    ${author && !i.sharedWith?button(i.confidential?'Make visible':'Make confidential','private',id,'',icon(i.confidential?'lock-open':'lock')):''}
     ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id,'',icon(i.hideTitle?'eye':'eye-off')):''}
+    ${i.sharedWith?button('Stop sharing','unshare',id):i.confidential?'':all(board.links,l=>button('Share with '+l.name,'share',id+'/'+l.name))}
     ${author?button('Remove','remove-item',id,'danger'):''}
     </div>
+    ${i.sharedWith?`<details><summary>Is this already on the board?</summary><p>Pick the one that was here before. It goes on with the shared title and description, and this copy disappears.</p>
+    ${form('same','<select aria-label="The same task" name="into" required><option value="">Choose</option>'+all(board.items.filter(o=>o.id!==id && !o.sharedWith && !o.confidential && o.stage!=='Done' && !(list.length && o.parent)).sort((a,b)=>a.title.localeCompare(b.title)),o=>`<option value="${o.id}">${esc(o.title)}${o.parent?' · '+esc(item(o.parent)?.title):''}</option>`)+'</select>','Join them',id)}</details>`:''}
     ${(eligible || i.mine) && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
     ${i.confidential && i.grants?`<details><summary>Who can read this</summary>
     ${all(i.grants,g=>`<div class="line">${esc(g.thread || g.person)} ${button('Remove','remove',i.grants.indexOf(g))}</div>`)}
@@ -591,10 +600,10 @@ async function action(name,args) {
     if (board?.access) $('nav [data-id=Guide]').click()
     return
   }
-  if (name==='register') main.querySelector('form')?.reset()
+  if (['register','connect'].includes(name)) main.querySelector(`form[data-action=${name}]`)?.reset()
   board = await post('board',{})
   render()
-  if (result.token) return show('Token for '+args.agent,'<p>Shown once. Store it in your client’s secret manager.</p><code>'+esc(result.token)+'</code>')
+  if (result.token) return show('Token for '+(args.agent||args.board),`<p>Shown once. ${args.board?'It belongs in the file for link.mjs, see the setup guide. Never give it to an agent.':'Store it in your client’s secret manager.'}</p><code>`+esc(result.token)+'</code>')
   if (result.id && name!=='move') {
     if (name==='note' && dialog.querySelector('[name=text]')?.value===args.text) dialog.querySelector('[name=text]').value=''
     detail(result.id,dialog.dataset.mode==='detail' && focusId===result.id)
@@ -635,6 +644,7 @@ document.addEventListener('submit',async event=>{
     args={id:args.id,text:answers.length>1 ? answers.map((a,n)=>`${n+1}. ${a}`).join('\n') : answers[0]}
   }
   if (name==='move' && args.before) args.before=Number(args.before)
+  if (name==='same') args.into=Number(args.into)
   if (name==='access') args={id:args.id,...JSON.parse(args.target),allow:true}
   event.submitter.disabled=true
   try { if (name==='preview') await preview(args.file); else await action(name,args) } catch(e) { toast(e.message) }
@@ -642,6 +652,8 @@ document.addEventListener('submit',async event=>{
 })
 
 dialog.onclose=()=>{
+  // This runs late. By now the next one may be open.
+  if (dialog.open) return
   document.body.append($('#toast'))
   dialog.replaceChildren()
   focusId=null
@@ -727,6 +739,13 @@ document.addEventListener('click',async event=>{
         'Others will only see the title, and so will your agents that are not marked for confidential work. Continue?')) await action('edit_task',{id,confidential:!open})
     }
     if (cmd==='remove-item' && confirm('Take “'+item(id).title+'”'+(item(id).group?' and its steps':'')+' off the board? Recorded decisions stay in the docs.')) await action('remove',{id})
+    if (cmd==='share') {
+      const [n,link]=[parseInt(key),key.slice(key.indexOf('/')+1)], i=item(n), open=parts(n).filter(c=>!c.confidential).length
+      if (confirm(`Share “${i.title}” with ${link}?\n\nPeople there will read its title, description, “done when” and status${open?`, and the same of its ${open} open step${open===1?'':'s'}`:''}. From now on also new progress, comments and handoffs. Earlier ones stay here.\n\nCheck the description for things they should not know.`)) await action(cmd,{id:n,link})
+      return
+    }
+    if (cmd==='unshare' && confirm('Stop sharing? Both boards keep their copy, and from now on each goes its own way. What they have read stays with them.')) await action(cmd,{id})
+    if (cmd==='disconnect' && confirm('Disconnect '+key+'? Shared tasks stay on both boards, but no longer follow each other.')) await action(cmd,{link:key})
     if (cmd==='title') await action('edit_task',{id,hideTitle:!item(id).hideTitle})
     if (cmd==='claim') await action(cmd,{id})
   } catch(e) {toast(e.message)}

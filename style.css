@@ -146,6 +146,7 @@ dialog h2{margin:24px 0 8px}
 .actions{margin-top:24px}
 details{border-top:1px solid var(--line);padding-top:16px}
 details[open]>summary{margin-bottom:16px}
+details>p{margin-bottom:12px}
 
 /* The line runs from one dot to the next, in the colour of the step it leaves. */
 .steps{position:relative;margin:24px 0}

@@ -2,6 +2,7 @@ import { importSteps, exportSteps } from './steps.js'
 import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
+import { disconnect, same, share, unshare } from './share.js'
 import { access, check, markAgent, move, record, remove, run, view, expire, web } from './board.js'
 export { web }
 
@@ -29,6 +30,9 @@ export function identify(p,auth,demo) {
   if (found) return {person:found.person,agent:found.agent,thread:found.thread}
 }
 
+// The token of another board. It can only exchange shared tasks.
+export const linkFor = (p,auth) => auth?.startsWith('Bearer ') ? p.links?.find(l => l.digest === digest(auth.slice(7))) : undefined
+
 // The name is stored wherever a person appears, so a rename rewrites the whole project state.
 export function rename(p,me,name) {
   const parsed = label.safeParse(name)
@@ -52,6 +56,20 @@ export function human(p,me,name,args) {
   if (name === 'markdown') return exportSteps(p,me)
   if (name === 'access') return access(p,me,args)
   if (name === 'clearance') return markAgent(p,me,args)
+  if (name === 'share') return share(p,me,args)
+  if (name === 'unshare') return unshare(p,me,args)
+  if (name === 'same') return same(p,me,args)
+  if (name === 'disconnect') return disconnect(p,me,args)
+  if (name === 'connect') {
+    const parsed = label.safeParse(args.board)
+    check(parsed.success,'Use letters, numbers, spaces, dots or dashes')
+    p.links ??= []
+    check(!p.links.some(l => l.name.toLowerCase() === parsed.data.toLowerCase()),'Already connected. Disconnect it first')
+    const token = randomBytes(32).toString('base64url')
+    p.links.push({name:parsed.data,person:me.person,digest:digest(token)})
+    record(p,me,'connected '+parsed.data)
+    return {token}
+  }
   if (name === 'register') {
     const parsed = z.strictObject({agent:label,thread:label.optional(),confidential:z.boolean()}).safeParse(args)
     check(typeof args.confidential === 'boolean','Say whether this agent may see confidential work')

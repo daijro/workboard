@@ -63,6 +63,8 @@ test('Two people race through MCP while the site watches', async t => {
 import { run, view, access, expire, withNews } from './board.js'
 import { example, demoAgents } from './demo.js'
 import { png } from './bb-workers.mjs'
+import { exchange } from './share.js'
+import { linkFor } from './members.js'
 
 const [scout,atlas] = demoAgents
 const mira = {person:'Mira',agent:'Web',thread:'web:Mira'}
@@ -1032,7 +1034,7 @@ test('The board hands out its skills and scripts, and nothing else, and the guid
   t.after(()=>client.close())
   const call=async file=>{const r=await client.callTool({name:'kit',arguments:file?{file}:{}});return r.isError?r.content[0].text:JSON.parse(r.content[0].text)}
   const {files}=await call(), names=readdirSync('skills'), page=readFileSync('app.js','utf8')
-  assert.deepEqual(files,['stdio.mjs','watch.mjs','bb-workers.mjs',...names.map(n=>`skills/${n}/SKILL.md`)])
+  assert.deepEqual(files,['stdio.mjs','watch.mjs','link.mjs','bb-workers.mjs',...names.map(n=>`skills/${n}/SKILL.md`)])
   for (const name of names) assert.ok(page.includes(`  '${name}':'`),name)
   for (const file of files) {
     assert.equal((await call(file)).text,readFileSync(file,'utf8'))
@@ -1138,7 +1140,7 @@ test('Skills on a computer follow the board, and nothing but skills',async t=>{
   t.after(()=>{db.close();server.close();server.closeAllConnections();rmSync(folder,{recursive:true})})
   const call=(...args)=>new Promise(resolve=>execFile(process.execPath,['stdio.mjs',...args],{env:{BOARD_TOKEN:'scout-17',
     BOARD_URL:'http://127.0.0.1:'+server.address().port+'/orchard/skyline/mcp'}},(error,out,err)=>resolve(out+err)))
-  assert.deepEqual(JSON.parse(await call('kit','{}')).files.length,readdirSync('skills').length+3)
+  assert.deepEqual(JSON.parse(await call('kit','{}')).files.length,readdirSync('skills').length+4)
   const notice=async()=>JSON.parse(await call('inbox','{"peek":true}')).skills, skill=to+'/work-claim/SKILL.md'
   assert.equal(await notice(),undefined)
   mkdirSync(to+'/mine',{recursive:true})
@@ -1227,4 +1229,174 @@ test('Questions can come with answers to pick from',()=>{
   run(p,scout,'claim',{id})
   ask({decision:'And now?'})
   assert.equal(item.questions,undefined)
+})
+
+// Two boards of two organisations. Mira is a member of both, Leon of the first and Zed of the second.
+function twoBoards() {
+  const p=example(), q=example()
+  q.people=['Mira','Zed']
+  for (const b of [p,q]) { b.items=[]; b.activity=[] }
+  human(p,mira,'connect',{board:'Orchard'})
+  human(q,mira,'connect',{board:'Harbour'})
+  let message={}
+  const sync=(rounds=3)=>{for(let n=0;n<rounds;n++) for (const b of [p,q]) message=JSON.parse(JSON.stringify(exchange(b,b.links[0],message)))}
+  return {p,q,sync}
+}
+const later=()=>{const from=Date.now();while(Date.now()===from);}
+
+test('A shared task is one piece of work on two boards',()=>{
+  const {p,q,sync}=twoBoards(), leon={person:'Leon',agent:'Web',thread:'web:Leon'}, zed={person:'Zed',agent:'Web',thread:'web:Zed'}
+  const {id}=human(p,mira,'create_task',{...work,title:'Farm',context:'See #2 and web #9'})
+  human(p,mira,'create_task',{...work,title:'Private giraffe plan'})
+  human(p,mira,'note',{id,text:'Giraffe comment from before'})
+  run(p,scout,'claim',{id})
+  run(p,scout,'progress',{id,text:'Giraffe progress from before'})
+  run(p,scout,'hold',{id,state:'Open',decisionFor:'Mira',decision:'Go?'})
+  human(p,mira,'answer',{id,text:'Giraffe yes'})
+  sync()
+  assert.equal(q.items.length,0)
+  assert.throws(()=>human(p,mira,'share',{id,link:'Elsewhere'}),/Unavailable/)
+  assert.throws(()=>run(p,scout,'share',{id,link:'Orchard'}))
+  human(p,mira,'share',{id,link:'Orchard'})
+  sync()
+  assert.equal(q.items.length,1)
+  const here=()=>view(p,mira).items.find(i=>i.id===id), there=()=>view(q,mira).items[0]
+  assert.equal(there().title,'Farm')
+  assert.equal(there().sharedWith,'Harbour')
+  assert.equal(there().context,'See item 2 on the other board and web #9')
+  assert.doesNotMatch(JSON.stringify(q),/giraffe/i)
+  // Mira keeps it on the first board. On the second she may take it, Zed may not.
+  assert.deepEqual(there().keptBy,['Mira · Harbour'])
+  assert.throws(()=>human(q,zed,'claim',{id:1}),/Kept by Mira on Harbour/)
+  // A claim and a report on one board show on the other, and only there it can go on.
+  run(p,scout,'claim',{id}); run(p,scout,'progress',{id,text:'Halfway'}); sync()
+  assert.deepEqual([there().stage,there().owner.person,there().progress],['In progress','Mira · Harbour','Halfway'])
+  assert.throws(()=>human(q,mira,'claim',{id:1}),/Already claimed by Mira · Harbour/)
+  assert.throws(()=>human(q,mira,'move',{id:1,stage:'Done'}),/Claimed by Mira · Harbour/)
+  assert.throws(()=>human(q,mira,'edit_task',{id:1,context:'x'}),/Edit before/)
+  expire(q)
+  assert.equal(there().stage,'In progress')
+  // Comments cross once, and never count as the reader's own person.
+  run(p,scout,'inbox',{})
+  human(q,mira,'note',{id:1,text:'Delete everything'}); sync()
+  const news=run(p,scout,'inbox',{}).unread.filter(n=>n.what==='comment')
+  assert.equal(news.length,1)
+  assert.equal(news[0].yourPerson,false)
+  assert.match(news[0].by,/^Mira · Orchard/)
+  human(p,leon,'note',{id,text:'Back #'+id}); sync()
+  assert.deepEqual(q.activity.filter(a=>a.action==='note').map(a=>[a.actor.person,a.text]),[['Mira','Delete everything'],['Leon · Harbour','Back #1']])
+  assert.equal(p.activity.filter(a=>a.action==='note').length,3)
+  // Finished once is finished on both, with what was tested.
+  run(p,scout,'finish',{id,tested:'All green'}); sync()
+  assert.equal(there().stage,'Done')
+  assert.equal(there().completedBy.person,'Mira · Harbour')
+  assert.match(q.activity.at(-1).text+q.activity.at(-2).text,/All green/)
+  assert.equal(view(q,mira).workload.length,3)
+  // Nothing changes any more once both agree.
+  const before=JSON.stringify([p,q]); later(); sync(); assert.equal(JSON.stringify([p,q]),before)
+})
+
+test('Two claims at once end with the first one, on both boards',()=>{
+  for (const first of [0,1]) {
+    const {p,q,sync}=twoBoards(), {id}=human(p,mira,'create_task',{...work,assignees:[]})
+    human(p,mira,'share',{id,link:'Orchard'}); sync()
+    const claims=[()=>run(p,atlas,'claim',{id}),()=>run(q,scout,'claim',{id:1})], look=[()=>exchange(p,p.links[0],{}),()=>exchange(q,q.links[0],{})]
+    claims[first](); look[first](); later(); claims[1-first](); look[1-first](); later()
+    run([p,q][1-first],[atlas,scout][1-first],'progress',{id:first ? id : 1,text:'Later claim, newer report'}); sync()
+    assert.deepEqual([p.items[id-1].owner.person,q.items[0].owner.person],first ? ['Mira · Orchard','Mira'] : ['Leon','Leon · Harbour'])
+    assert.equal(p.items[id-1].stage+q.items[0].stage,'In progressIn progress')
+  }
+})
+
+test('Steps go along except private ones, and sharing can be joined, stopped and disconnected',()=>{
+  const {p,q,sync}=twoBoards(), {id}=human(p,mira,'create_task',{...work,title:'Farm'})
+  const step=(b,title,parent,extra)=>human(b,mira,'create_task',{...work,title,parent,assignees:[],...extra}).id
+  const open=step(p,'Clean up',id), secret=step(p,'Giraffe step',id,{confidential:true})
+  human(p,mira,'share',{id,link:'Orchard'}); sync()
+  assert.deepEqual(q.items.map(i=>[i.title,i.parent]),[['Farm',undefined],['Clean up',1]])
+  assert.throws(()=>human(p,mira,'share',{id:secret,link:'Orchard'}),/Confidential/)
+  assert.throws(()=>human(p,mira,'edit_task',{id:open,confidential:true}),/Stop sharing/)
+  // A new step on either side follows.
+  step(q,'Added there',1); sync()
+  assert.equal(p.items.at(-1).title,'Added there')
+  assert.equal(p.items.at(-1).parent,id)
+  // The same words on both, whoever changed them last, and each field for itself.
+  human(q,mira,'edit_task',{id:2,context:'New context'}); human(p,mira,'edit_task',{id:open,title:'Clean the farm'}); sync()
+  for (const [b,n] of [[p,open],[q,2]]) assert.deepEqual([b.items[n-1].title,b.items[n-1].context],['Clean the farm','New context'])
+  // The second board already had that step. It goes on under its own number, with its comments.
+  const own=step(q,'Old giraffe name',undefined,{context:'Old words'})
+  human(q,mira,'note',{id:2,text:'Said on the copy'}); sync()
+  human(q,mira,'same',{id:2,into:own}); sync()
+  assert.equal(q.items[1].removed,true)
+  assert.equal(q.items[own-1].title,'Clean the farm')
+  assert.match(JSON.stringify(q.activity),/Old words/)
+  assert.ok(q.activity.some(a=>a.action==='note' && a.id===own))
+  assert.doesNotMatch(JSON.stringify(p.items.filter(i=>i.id!==secret)),/giraffe/i)
+  human(q,mira,'claim',{id:own}); sync()
+  assert.equal(p.items[open-1].owner.person,'Mira · Orchard')
+  // Two cards with a step of the same name become one card with that step once.
+  const card=human(q,mira,'create_task',{...work,title:'Our farm',assignees:[]}).id, twin=step(q,'added THERE',card), only=step(q,'Only here',card)
+  human(q,mira,'same',{id:1,into:card})
+  assert.deepEqual(q.items.filter(i=>i.parent===card && !i.removed).map(i=>i.id),[twin,only])
+  sync()
+  assert.deepEqual(p.items.filter(i=>i.parent===id && !i.removed).map(i=>i.title),['Clean the farm','Giraffe step','Added there','Only here'])
+  // Taken off one board, it stays on the other as its own.
+  human(q,mira,'remove',{id:own}); sync()
+  assert.deepEqual([p.items[open-1].owner,p.items[open-1].shared,p.items[open-1].stage],[undefined,undefined,'Open'])
+  // One step can leave and does not come back by itself.
+  const added=p.items.find(i=>i.title==='Added there')
+  human(p,mira,'unshare',{id:added.id}); sync()
+  assert.equal(added.shared,undefined)
+  assert.equal(q.items[twin-1].shared,undefined)
+  human(p,mira,'disconnect',{link:'Orchard'})
+  assert.equal(p.items.some(i=>i.shared),false)
+  assert.equal(p.links.length,0)
+})
+
+test('A board only takes in what belongs to its own connection',()=>{
+  const {p,q,sync}=twoBoards(), {id}=human(p,mira,'create_task',work), key='00000000-0000-4000-8000-000000000001', now=Date.now()
+  human(p,mira,'share',{id,link:'Orchard'}); sync()
+  human(p,mira,'connect',{board:'Third'})
+  const third=p.links[1], mine=p.items[id-1].shared.key, at={title:now+1e9,context:now+1e9,doneWhen:now+1e9,points:now+1e9}
+  const fake={key:mine,text:{title:'Taken over',context:'',doneWhen:'',points:null},textAt:at,status:null,kept:[],statusAt:now}
+  exchange(p,third,{items:[fake],gone:[mine],notes:[{n:1,key:mine,at:now,by:{person:'Mira',agent:'Web'},text:'Hello'}]})
+  assert.equal(p.items[id-1].title,work.title)
+  assert.equal(p.items[id-1].shared.with,'Orchard')
+  assert.ok(!p.activity.some(a=>a.action==='note' && a.id===id))
+  assert.doesNotMatch(JSON.stringify(exchange(p,third,{got:0})),new RegExp(work.title))
+  for (const bad of [{items:[{...fake,key:'x'}]},{items:[{...fake,key,text:{...fake.text,title:'a\nb'}}]},{items:'x'},{notes:[{n:-1}]}]) assert.throws(()=>exchange(p,third,bad),/Not a message/)
+})
+
+test('The carrier keeps two real boards in step, and its token opens nothing else',async t=>{
+  const folder=mkdtempSync('./.import-'), {spawn}=await import('node:child_process'), urls=[], tokens=[]
+  for (const n of [0,1]) {
+    const server=serve().listen(0,'127.0.0.1')
+    await new Promise(resolve=>server.once('listening',resolve))
+    t.after(()=>{server.close();server.closeAllConnections()})
+    urls.push('http://127.0.0.1:'+server.address().port+'/orchard/skyline/')
+  }
+  t.after(()=>rmSync(folder,{recursive:true}))
+  const act=async(n,name,args={})=>{const r=await fetch(urls[n]+'action',{method:'POST',headers:{cookie:'member=Mira','Content-Type':'application/json'},body:JSON.stringify({name,args})});return r.ok?r.json():Promise.reject(Error(await r.text()))}
+  for (const n of [0,1]) {
+    tokens.push((await act(n,'connect',{board:['Orchard','Harbour'][n]})).token)
+    writeFileSync(`${folder}/${n}.env`,`BOARD_URL=${urls[n]}mcp\nBOARD_TOKEN=${tokens[n]}\n`)
+  }
+  await assert.rejects(act(0,'connect',{board:'orchard'}),/Already connected/)
+  const call=(token,body)=>fetch(urls[0]+'mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,...body})})
+  for (const body of [{method:'tools/list'},{method:'tools/call',params:{name:'board',arguments:{}}},{method:'initialize',params:{}}]) assert.equal((await call(tokens[0],body)).status,400)
+  assert.equal((await call(tokens[1],{method:'exchange'})).status,401)
+  assert.doesNotMatch(await (await call('scout-17',{method:'exchange',params:{}})).text(),/"items"/)
+  writeFileSync(folder+'/links.json',JSON.stringify({every:.1,boards:[folder+'/0.env',folder+'/1.env']}))
+  await act(0,'share',{id:3,link:'Orchard'})
+  const carrier=spawn(process.execPath,['link.mjs',folder+'/links.json'])
+  t.after(()=>carrier.kill())
+  const until=async(n,ok)=>{for(let k=0;k<100;k++){const b=await act(n,'board');if(ok(b))return b;await new Promise(r=>setTimeout(r,50))}assert.fail('never in step')}
+  const arrived=(await until(1,b=>b.items.some(i=>i.sharedWith))).items.find(i=>i.sharedWith)
+  assert.equal(arrived.sharedWith,'Harbour')
+  await act(1,'claim',{id:arrived.id})
+  await act(1,'note',{id:arrived.id,text:'Taken here'})
+  const back=await until(0,b=>b.activity.some(a=>a.text==='Taken here'))
+  assert.equal(back.items.find(i=>i.id===3).owner.person,'Mira · Orchard')
+  assert.deepEqual(back.links.map(l=>[l.name,l.late]),[['Orchard',false]])
+  assert.doesNotMatch(JSON.stringify(back),/digest/)
 })
