@@ -3,6 +3,7 @@ import { handbook } from './docs/render.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { disconnect, same, share, unshare } from './share.js'
+import { attach, detach } from './mail.js'
 import { access, check, markAgent, move, record, remove, run, view, expire, web } from './board.js'
 export { web }
 
@@ -48,7 +49,7 @@ export function rename(p,me,name) {
   return {person}
 }
 
-export function human(p,me,name,args) {
+export function human(p,me,name,args,mail) {
   if (name === 'move') return move(p,me,args)
   if (name === 'remove') return remove(p,me,args.id)
   if (name === 'rename') return rename(p,me,args.name)
@@ -56,6 +57,8 @@ export function human(p,me,name,args) {
   if (name === 'markdown') return exportSteps(p,me)
   if (name === 'access') return access(p,me,args)
   if (name === 'clearance') return markAgent(p,me,args)
+  if (name === 'attach') return attach(p,me,args,mail)
+  if (name === 'detach') return detach(p,me,args)
   if (name === 'share') return share(p,me,args)
   if (name === 'unshare') return unshare(p,me,args)
   if (name === 'same') return same(p,me,args)

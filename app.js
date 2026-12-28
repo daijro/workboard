@@ -1,6 +1,7 @@
 import Muuri from './muuri.js'
 import { state, lane, stages, colors, waiting, prerequisites, rebuildGraph } from './graph.js'
 import { appIcon, icon, tabs as tabIcons } from './icons.js'
+import { emailTab } from './email.js'
 // Muuri's default packer uses a blob worker, which our content security policy refuses.
 Muuri.defaultPacker = new Muuri.Packer()
 const $ = selector => document.querySelector(selector)
@@ -17,7 +18,7 @@ const when = time => new Date(time).toLocaleString([], {month:'short',day:'numer
 // One icon per action, for its button and for the form behind it.
 const glyphs={new:'plus',part:'plus',draft:'plus',create_task:'plus',register:'plus',claim:'hand',progress:'send',finish:'check',edit_task:'check',rename:'check',publish:'check',apply:'check',draft_docs:'check',
   handoff:'arrow-right-left',hold:'pause',move:'ban',release:'globe',edit:'pencil',answer:'reply',note:'message-square',remove:'x',revoke:'ban','remove-item':'trash-2',discard:'trash-2',reserve:'user-check',access:'user-plus',
-  title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',share:'share-2',unshare:'unlink',same:'merge',connect:'link',disconnect:'unlink',private:'lock',view:'square-kanban',steps:'list',guide:'compass',...tabIcons}
+  title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',share:'share-2',unshare:'unlink',same:'merge',connect:'link',disconnect:'unlink',attach:'list-plus',private:'lock',view:'square-kanban',steps:'list',guide:'compass',...tabIcons}
 const glyph = action => glyphs[action] ? icon(glyphs[action]) : ''
 const button = (label,action,id='',cls='',sign=glyph(action)) => `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${/ref|line/.test(cls)?'':sign}${esc(label)}</button>`
 const field = (name,label,value='',type='text',extra='required') => `<label>${esc(label)}${type==='area'
@@ -75,13 +76,21 @@ const quoted = i => '“'+esc(i.title)+'”'
 // Texts say "step 26", "steps 5 to 9" or "#26". Nobody knows those by heart, so show the title. Takes escaped text. "web #26" means a pull request.
 function refs(text,show=ref) {
   const step=n=>board.items.find(i=>i.number===n), names=board.links.map(l=>esc(l.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|') || '(?!)'
-  return text.replace(new RegExp(`(?<!\\w)(${names})#(\\d+)\\b|`+/\bsteps (\d+(?:(?:, | and | or | to )\d+)+)|\bstep (\d+)\b|(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/.source,'gi'),(raw,there,far,many,one,before,id)=>{
+  return text.replace(new RegExp(`(?<!\\w)(mail)#(\\d+)\\b|(?<!\\w)(${names})#(\\d+)\\b|`+/\bsteps (\d+(?:(?:, | and | or | to )\d+)+)|\bstep (\d+)\b|(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/.source,'gi'),(raw,letter,mail,there,far,many,one,before,id)=>{
+    if (letter) return letterTo(mail,show)
     if (there) return abroad(there,far,show) || raw
     if (many) return show===ref ? 'steps '+many.replace(/\d+/g,n=>step(n)?ref(step(n),n):n) : raw
     if (one) return step(one) ? show(step(one)) : raw
     const other=before && (/[-./]|^(PR|pull|request|issue|issues)$/i.test(before) || Object.keys(board.repos).some(repo=>repo.toLowerCase()===before.toLowerCase()))
     return item(Number(id)) && !other ? (before?before+' ':'')+show(item(Number(id))) : raw
   })
+}
+// An email somebody mentions as mail#12.
+function letterTo(id,show) {
+  const m=board.mail.named[id]
+  if (!m || m.gone) return 'an email that is no longer here'
+  const from=m.from.name || m.from.address
+  return show===ref ? `<a class="ref" href="#Email" data-do="mail" data-id="${id}" title="${esc('Email from '+from)}">${icon('mail')}${esc(m.subject)}</a>` : `“${esc(m.subject)}”`
 }
 // An item of a board we share tasks with. It opens over there, for those who may.
 function abroad(name,n,show) {
@@ -109,6 +118,9 @@ const saved = (key,value) => {
   } catch { return null }
 }
 let board, stream, focusId, search='', tag='', toastTimer, steps=saved('steps')===true
+const email=emailTab({post,board:()=>board,main,esc,all,toast:text=>toast(text)})
+// The email a new task is made from.
+let pending
 let tab = tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'Board'
 function toast(text) {
   const node = $('#toast')
@@ -239,7 +251,7 @@ function tile(i) {
     ${i.blockedBy.length && i.stage!=='Done'?`<span class="why ${lane(i)==='Blocked'?'bad':''}">${plain(waiting(i.blockedBy))}</span>`:''}
     ${questions.length?`<span class="why warn">Needs ${esc([...new Set(questions.map(c=>c.decisionFor===board.me.person?'you':c.decisionFor))].join(', '))}</span>`:''}
     ${overlap.length?`<span class="why warn">Overlaps ${esc(overlap.map(w=>w.title).join(', '))}</span>`:''}
-    ${i.tags.length||i.points?`<span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}<small>${points(i)}</small></span>`:''}
+    ${i.tags.length||i.points||i.mails?`<span class="row">${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}<small>${points(i)}</small>${i.mails?`<small title="Emails on this task">${icon('mail')}${i.mails.length}</small>`:''}</span>`:''}
     <small class="spread"><span>${esc(claimed)}</span>${updated?`<time title="Last update" datetime="${new Date(updated).toISOString()}">${when(updated)}</time>`:''}</small>
   </button></div>`
 }
@@ -444,6 +456,7 @@ function render() {
     for (const form of typing) main.querySelector(`form[data-action=${form.dataset.action}]`).replaceWith(form)
   }
   if (tab==='Guide') guidePage()
+  if (tab==='Email') email.page()
   if (tab==='Docs') docsPage()
   if (tab==='Dependencies') graph()
   if (active.id==='search' && $('#search')) {$('#search').focus();$('#search').setSelectionRange(cursor,cursor)}
@@ -548,6 +561,7 @@ function detail(id,refresh=false) {
     ${hand?'<h2>Handoff</h2>'+entries(handoff,hand):''}
     ${i.doneWhen?`<h2>Done when</h2><p>${refs(esc(i.doneWhen))}</p>`:''}
     ${i.issues.length||i.links?.length||i.tags.length?`<div class="row">${all(i.issues,issueLink)}${all(i.links||[],l=>`<a rel="noreferrer" href="${esc(l.url)}">${esc(l.title)}</a>`)}${all(i.tags,t=>`<span class="badge">${esc(t)}</span>`)}</div>`:''}
+    ${i.emails?.length?`<h2>Emails</h2>${all(i.emails,m=>`<div class="line letter">${m.gone?'<span>This email is no longer here</span>':`<button class="link" data-do="mail" data-id="${m.id}">${icon('mail')}<span><b>${esc(m.subject)}</b> <small>${facts([m.from.name || m.from.address,when(m.at),m.whole && m.count>1 && m.count+' emails'])}</small><small class="cut">${esc(m.text)}</small></span></button>`}<button class="link" data-do="detach" data-id="${id}/${m.id}" title="Take it off this task" aria-label="Take it off this task">${icon('x')}</button></div>`)}`:''}
     ${pages.length?`<h2>Docs</h2>${all(pages,docLink)}`:''}
     <div class="row actions">
     ${eligible?button(i.assignees.length?'Start':'Claim','claim',id,'primary',icon(i.assignees.length?'play':'hand')):''}
@@ -609,6 +623,10 @@ function editor(i={},parent) {
 
 async function action(name,args) {
   const result = await post(name,args)
+  if (name==='create_task' && pending) {
+    await post('attach',{id:result.id,...pending})
+    pending=null
+  }
   if (name==='login') {
     $('#login').reset()
     await connect()
@@ -620,7 +638,12 @@ async function action(name,args) {
   board = await post('board',{})
   render()
   if (result.token) return show('Token for '+(args.agent||args.board),`<p>Shown once. ${args.board?'It belongs in the file for link.mjs, see the setup guide. Never give it to an agent.':'Store it in your client’s secret manager.'}</p><code>`+esc(result.token)+'</code>')
-  if (result.id && name!=='move') {
+  if (name==='mail_add') {
+    dialog.close()
+    return toast('Signed in. The board reads the inbox now')
+  }
+  if (name==='attach') toast('Added to “'+item(result.id).title+'”')
+  if (result.id && name!=='move' && name!=='attach') {
     if (name==='note' && dialog.querySelector('[name=text]')?.value===args.text) dialog.querySelector('[name=text]').value=''
     detail(result.id,dialog.dataset.mode==='detail' && focusId===result.id)
   }
@@ -661,6 +684,15 @@ document.addEventListener('submit',async event=>{
   }
   if (name==='move' && args.before) args.before=Number(args.before)
   if (name==='same') args.into=Number(args.into)
+  if (name==='mail_add') for (const k of ['host','user']) if (!args[k].trim()) delete args[k]
+  if (name==='attach') {
+    const mail=Number(args.mail), whole=args.whole==='yes'
+    if (args.task==='new') {
+      pending={mail,whole}
+      return editor({title:email.subject(mail).slice(0,120)})
+    }
+    args={id:Number(args.task),mail,whole}
+  }
   if (name==='access') args={id:args.id,...JSON.parse(args.target),allow:true}
   event.submitter.disabled=true
   try { if (name==='preview') await preview(args.file); else await action(name,args) } catch(e) { toast(e.message) }
@@ -670,6 +702,7 @@ document.addEventListener('submit',async event=>{
 dialog.onclose=()=>{
   // This runs late. By now the next one may be open.
   if (dialog.open) return
+  pending=null
   document.body.append($('#toast'))
   dialog.replaceChildren()
   focusId=null
@@ -755,6 +788,30 @@ document.addEventListener('click',async event=>{
         'Others will only see the title, and so will your agents that are not marked for confidential work. Continue?')) await action('edit_task',{id,confidential:!open})
     }
     if (cmd==='remove-item' && confirm('Take “'+item(id).title+'”'+(item(id).group?' and its steps':'')+' off the board? Recorded decisions stay in the docs.')) await action('remove',{id})
+    if (cmd==='mail') {
+      dialog.close()
+      tab='Email'
+      history.replaceState(null,'','#Email')
+      render()
+      return email.show(id)
+    }
+    if (cmd==='mail-copy') {
+      await navigator.clipboard.writeText('mail#'+key)
+      return toast('Copied mail#'+key+'. Paste it into a comment or a description')
+    }
+    if (cmd==='mail-task') {
+      const mail=parseInt(key), open=board.items.filter(i=>i.stage!=='Done').sort((a,b)=>a.title.localeCompare(b.title))
+      return show('Add to a task',`<p>Whoever can read the task can read the email there, agents included. It stays on this board, even if the task is shared with another one.</p>`+form('attach',
+        `<input type="hidden" name="mail" value="${mail}"><label>Task<select name="task" required><option value="">Choose</option><option value="new">New task from this email</option>${all(open,i=>`<option value="${i.id}">${esc(i.title)}${i.parent && item(i.parent)?' · '+esc(item(i.parent).title):''}</option>`)}</select></label>
+        <label>What goes along<select name="whole"><option value="yes" ${key.endsWith('/all')?'selected':''}>The whole conversation, with later answers</option><option value="no" ${key.endsWith('/all')?'':'selected'}>Only this email</option></select></label>`,'Add'))
+    }
+    if (cmd==='inbox-add') return show('Sign in to an inbox','<p>Everyone on this board can read it from then on. Nobody can write from here.</p>'+email.signIn())
+    if (cmd==='inbox-remove') {
+      if (confirm('Sign out of this inbox? Its emails disappear from this board, also from tasks. The mailbox itself stays as it is.')) await action('mail_remove',{id})
+      return
+    }
+    if (cmd==='detach') return await action(cmd,{id:parseInt(key),mail:Number(key.split('/')[1])})
+    if (/^(inbox|talk)/.test(cmd)) return await email.click(cmd,key)
     if (cmd==='share') {
       const [n,link]=[parseInt(key),key.slice(key.indexOf('/')+1)], i=item(n), open=parts(n).filter(c=>!c.confidential).length
       if (confirm(`Share “${i.title}” with ${link}?\n\nPeople there will read its title, description, “done when” and status${open?`, and the same of its ${open} open step${open===1?'':'s'}`:''}. From now on also new progress, comments and handoffs. Earlier ones stay here.\n\nCheck the description for things they should not know.`)) await action(cmd,{id:n,link})

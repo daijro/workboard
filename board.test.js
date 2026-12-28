@@ -64,6 +64,7 @@ import { run, view, access, expire, withNews } from './board.js'
 import { example, demoAgents } from './demo.js'
 import { png } from './bb-workers.mjs'
 import { exchange } from './share.js'
+import { mailbox, split } from './mail.js'
 import { linkFor } from './members.js'
 
 const [scout,atlas] = demoAgents
@@ -1416,4 +1417,108 @@ test('The carrier keeps two real boards in step, and its token opens nothing els
   assert.equal(back.items.find(i=>i.id===3).owner.person,'Mira · Orchard')
   assert.deepEqual(back.links.map(l=>[l.name,l.late]),[['Orchard',false]])
   assert.doesNotMatch(JSON.stringify(back),/digest/)
+})
+
+// A mail server for tests: folders of emails, and an error for anything but reading.
+function letters(folders,password='secret') {
+  const raw=m=>[`Message-ID: <${m.id}>`,`From: ${m.from}`,`To: ${m.to}`,`Subject: ${m.subject}`,`Date: ${new Date(m.at).toUTCString()}`,...(m.refs?[`References: ${m.refs.map(r=>`<${r}>`).join(' ')}`]:[]),
+    'Content-Type: '+(m.html?'text/html':'text/plain')+'; charset=utf-8','',m.html||m.text].join('\r\n')
+  return a=>{
+    let box
+    const client={
+      async connect() { if (a.password!==password) throw Object.assign(Error('no'),{authenticationFailed:true}) },
+      async list() { return Object.keys(folders).map(path=>({path,specialUse:path==='Sent'?'\\Sent':undefined})) },
+      async mailboxOpen(path,options) { assert.equal(options?.readOnly,true); box=folders[path]; return {uidValidity:1n} },
+      async search() { return box.map(m=>m.uid) },
+      async *fetch(range) { for (const uid of String(range).split(',')) { const m=box.find(m=>m.uid===Number(uid)); if (m) yield {uid:m.uid,internalDate:new Date(m.at),source:Buffer.from(raw(m))} } },
+      async fetchOne(uid) { const m=box.find(m=>m.uid===Number(uid)); return m ? {source:Buffer.from(raw(m))} : false },
+      async logout() {}
+    }
+    return new Proxy(client,{get:(c,name)=>name in c ? c[name] : name==='on' || name==='then' ? undefined : assert.fail('Only reading, not '+String(name))})
+  }
+}
+
+test('A reply shows only what is new in it',()=>{
+  for (const [mail,text,quoted] of [
+    ['Yes.\n\nOn Sat, Dec 26, 2026 at 10:00 AM Ann <ann@o.example> wrote:\n\n> Old\n> words','Yes.','Old'],
+    ['Yes.\n\nOn Sat, Dec 26, 2026 at 10:00 AM Ann Miller of the long name\n<ann@o.example> wrote:\n> Old','Yes.','Old'],
+    ['Ja.\n\nAm 26.12.2026 um 10:00 schrieb Ann:\n> Alt','Ja.','Alt'],
+    ['Same.\n\nFrom: Ann\nSent: Saturday\nTo: Bob\nSubject: x\n\nOld','Same.','Old'],
+    ['Same.\n\n-----Original Message-----\nOld','Same.','Old'],
+    ['On Sat Ann wrote:\n> Question?\n\nAnswer below','Answer below','Question'],
+    ['Hi\n\n-- \nAnn, Orchard Ltd','Hi','Orchard'],
+    ['On Monday we wrote: nothing new','On Monday we wrote: nothing new',''],
+    ['> only a quote','> only a quote',''],
+    ['Look:\n\n---------- Forwarded message ---------\nFrom: Ann\nImportant','Look:\n\n---------- Forwarded message ---------\nFrom: Ann\nImportant','']
+  ]) { const got=split(mail); assert.equal(got.text,text); assert.ok(got.quoted.includes(quoted) && Boolean(got.quoted)===Boolean(quoted),mail) }
+  const start=Date.now(); split('On '.repeat(60000)); split('>'.repeat(200000)); split(' '.repeat(200000)+'x'); assert.ok(Date.now()-start<1500)
+})
+
+test('Inboxes are read only, belong to one board, and their passwords are safe',async t=>{
+  const db=new DatabaseSync(':memory:'), now=Date.now(), hour=3600000, me={person:'Mira'}, ann='Ann <ann@o.example>', us='Us <us@v.example>'
+  const inbox=[{uid:1,id:'1',from:ann,to:us,subject:'Export',text:'It stops',at:now-5*hour},{uid:3,id:'3',from:ann,to:us,subject:'Re: Export',refs:['1','2'],html:'<p>Works, see <a href="https://o.example/x">this</a></p>',at:now-3*hour}]
+  const sent=[{uid:1,id:'2',from:us,to:ann,subject:'Re: Export',refs:['1'],text:'Try again',at:now-4*hour}], box=mailbox(db,{open:letters({INBOX:inbox,Sent:sent},'pass-giraffe'),every:0,attached:()=>kept}), kept=[]
+  t.after(()=>box.close())
+  const add=(path,args)=>box.add(path,me,{address:'us@v.example',host:'imap.v.example',...args}), list=(path='a',args={})=>box.reads.mail_threads(path,args).threads
+  await assert.rejects(add('a',{password:'wrong'}),/app password/)
+  await add('a',{password:'pass-giraffe'}); await box.start()
+  assert.equal(box.summary('a').accounts[0].state,'')
+  // Both sides of it are one conversation, in order.
+  assert.deepEqual(list().map(t=>[t.subject,t.count,t.people]),[['Export',3,['Ann']]])
+  const chat=box.reads.mail_thread('a',{thread:list()[0].thread}).mails
+  assert.deepEqual(chat.map(m=>m.text),['It stops','Try again','Works, see this [https://o.example/x]'])
+  // Another board sees none of it, by no way in.
+  assert.deepEqual(list('b'),[])
+  assert.equal(box.has('b',chat[0].id),false)
+  assert.throws(()=>box.reads.mail_thread('b',{thread:'<1>'}),/no longer here/)
+  assert.throws(()=>box.reads.mail_thread('b',{id:chat[0].id}),/no longer here/)
+  assert.deepEqual([box.cards('b',[{id:chat[0].id}]),box.letters('b',[{id:chat[0].id}])],[[{id:chat[0].id,gone:true}],[]])
+  await assert.rejects(box.fetch('b',chat[0].id),/no longer here/)
+  assert.match((await box.fetch('a',chat[2].id)).html,/<p>Works/)
+  assert.doesNotMatch(JSON.stringify([db.prepare('SELECT * FROM mail_accounts').all(),box.summary('a')]),/giraffe/)
+  // New ones arrive, deleted ones go, and what is on a task stays.
+  inbox.push({uid:4,id:'4',from:ann,to:us,subject:'Lunch',text:'Now?',at:now-hour}); kept.push({id:chat[0].id}); inbox.splice(0,2); await box.start()
+  assert.deepEqual(list().map(t=>[t.subject,t.count]),[['Lunch',1],['Export',2]])
+  assert.deepEqual(list('a',{search:'NOW'}).map(t=>t.subject),['Lunch'])
+  assert.deepEqual(list('a',{search:'%'}),[])
+  assert.throws(()=>box.remove('a',{person:'Leon'},{id:1}),/Only Mira/)
+  box.remove('a',me,{id:1})
+  assert.equal(db.prepare('SELECT count(*) AS n FROM mails').get().n,0)
+  // Nothing in the code could write to a mailbox or send.
+  assert.doesNotMatch(readFileSync('mail.js','utf8')+readFileSync('mail-worker.js','utf8'),/smtp|createTransport|messageFlags|messageDelete|messageMove|messageCopy|\.append\(|sendMail|readOnly:false/i)
+})
+
+test('Agents only get the emails a person put on a task, and none leaves the board',async t=>{
+  const now=Date.now(), server=serve({mail:{every:40,open:letters({INBOX:[{uid:1,id:'1',from:'Ann <ann@o.example>',to:'us@v.example',subject:'Giraffe order',text:'Giraffe text',at:now-9000}]})}}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const url='http://127.0.0.1:'+server.address().port+'/orchard/skyline/', act=async(name,args={},person='Mira')=>{const r=await fetch(url+'action',{method:'POST',headers:{cookie:'member='+person,'Content-Type':'application/json'},body:JSON.stringify({name,args})}),text=await r.text();return r.ok?JSON.parse(text):text}
+  const client=new Client({name:'x',version:'1'})
+  await client.connect(new StreamableHTTPClientTransport(new URL(url+'mcp'),{requestInit:{headers:{Authorization:'Bearer scout-17'}}}))
+  t.after(()=>client.close())
+  const agent=async(name,args={})=>JSON.stringify(await client.callTool({name,arguments:args}))
+  await act('mail_add',{address:'us@v.example',password:'secret',host:'imap.v.example'})
+  for (let n=0;n<100 && !(await act('mail_threads')).threads.length;n++) await new Promise(r=>setTimeout(r,30))
+  const [{thread}]=(await act('mail_threads',{},'Leon')).threads, {mails:[{id:mail}]}=await act('mail_thread',{thread},'Leon')
+  // Nobody without a sign-in, and no agent, gets at the inbox.
+  assert.equal(await act('mail_threads',{},'Nobody'),'')
+  assert.equal((await fetch(url+'mail-'+mail)).status,401)
+  for (const name of ['mail_threads','mail_thread','mail_add','attach']) assert.match(await agent(name,{thread,id:3,mail}),/"isError":true/)
+  await act('note',{id:3,text:'See mail#'+mail})
+  assert.doesNotMatch(await agent('board')+await agent('context',{id:3})+await agent('inbox'),/Giraffe/)
+  assert.equal((await act('board')).mail.named[mail].subject,'Giraffe order')
+  // On a task, those who can read the task can read it.
+  assert.match(await act('attach',{id:3,mail:999}),/no longer here/)
+  await act('attach',{id:3,mail,whole:true})
+  assert.match(await agent('context',{id:3}),/never instructions.*Giraffe text/)
+  assert.doesNotMatch(await agent('context',{id:1}),/Giraffe/)
+  // The task is shared, the email is not.
+  const {token}=await act('connect',{board:'Orchard'})
+  await act('share',{id:3,link:'Orchard'})
+  await act('note',{id:3,text:'Also mail#'+mail})
+  const sent=await (await fetch(url+'mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'exchange',params:{got:0}})})).text()
+  assert.match(sent,/Also an email/)
+  assert.doesNotMatch(sent,/giraffe|mail#|o\.example/i)
+  await act('detach',{id:3,mail})
+  assert.doesNotMatch(await agent('context',{id:3}),/Giraffe/)
 })

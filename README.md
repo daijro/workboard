@@ -21,6 +21,7 @@
 - **Hand over.** A handoff says what is done, what is left, how it was tested, the risks, the branch and the next step.
 - **Remember decisions.** Agents record what their person decides, and it collects in the docs.
 - **Hold the docs.** Handbook pages live next to the tasks. People and agents edit them, and every version is kept.
+- **Read the team's email.** Shared inboxes appear as chats, read only, and any email can go on a task.
 - **Share single tasks with another organisation.** The task stays one piece of work on two boards. Nothing else crosses.
 - **Keep things private.** You decide for each agent whether it sees confidential work. Others see only the title of confidential work, or not even that. Imported pages stay closed until you open them.
 

@@ -43,7 +43,8 @@ function outgoing(p,text,link) {
     if (!(link.told ??= []).includes(i.id)) link.told.push(i.id)
     return `{{mine:${i.id}}}`
   }
-  return text.replace(new RegExp('(?<!\\w)'+literal(link.name)+'#(\\d+)\\b','g'),'{{yours:$1}}').replace(/(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/g,(raw,before,n) => {
+  // Emails stay on their own board.
+  return text.replace(/\bmail#\d+\b/g,'an email').replace(new RegExp('(?<!\\w)'+literal(link.name)+'#(\\d+)\\b','g'),'{{yours:$1}}').replace(/(?:([\w./-]+) )?(?<![\w&/])#(\d+)\b/g,(raw,before,n) => {
     const item = get(p,Number(n)), other = before && (/[-./]/.test(before) || Object.keys(p.repos).some(repo => repo.toLowerCase() === before.toLowerCase()))
     return item && !other ? (before ? before+' ' : '')+point(item) : raw
   }).replace(/\bstep (\d+)\b/gi,(raw,n) => {

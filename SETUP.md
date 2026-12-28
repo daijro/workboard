@@ -116,6 +116,29 @@ node watch.mjs agents.json
 - The notice says what is new and from whom, not what they wrote. The agent reads that on the board.
 - An agent gets one notice until it has read its news, at most six an hour, and none while it is working anyway. Change this with `every`, `grace` (seconds) and `perHour`.
 
+## Email
+
+The **Email** tab shows your team's inboxes as conversations. Replies appear as messages in one chat, without the text they quote.
+
+- **It only reads.** Nobody can answer, delete or mark an email from the board, and the mailbox itself does not change.
+- **Everyone on the board sees every inbox** that somebody signs in there. Agents do not. They only get the emails a person puts on a task they can read.
+- Put a single email or a whole conversation on a task with **Add to task**, or make a new task from it. Mention one in a comment with its reference, like `mail#12`.
+- Emails never cross to another board, even if the task they are on is shared.
+
+**Sign in to an inbox**
+
+1. Create an app password at your mail provider. Gmail, Fastmail, Purelymail, iCloud and most others have them. Your normal password usually does not work.
+2. Open **Email** and enter the address and that password. If the board does not find the server by itself, enter it under **Server and user name**.
+3. The board reads the last year, newest first, and then looks for new emails every minute.
+
+Good to know:
+
+- The server needs to reach your mail provider on port 993.
+- Proton Mail has no direct access. Run [Proton Mail Bridge](https://proton.me/mail/bridge) on the same computer as the board, and enter `127.0.0.1` as the server, with the user name and password that Bridge shows.
+- Outlook and Microsoft 365 no longer let programs in with a password. Forward such an inbox to another account.
+- Passwords are stored encrypted. The key is in `mail.key` next to the database and not in the backups, so after a restore on a new computer you sign in again. The backups do contain the emails.
+- The text of an email is stored on the board, files and the original are fetched when somebody opens them. Pictures from the internet are never loaded, so senders don't learn that you read it.
+
 ## Share tasks between two boards
 
 Two organisations can share single tasks. A shared task is on both boards, with the same title, description, status, holder, progress and comments. If someone claims it on one, nobody else can claim it on the other.
