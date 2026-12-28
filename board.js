@@ -43,7 +43,9 @@ export const tools = {
   rebuild_graph: ['Recompute the visible dependency graph from current tasks, checklists and repository links. Returns Mermaid and named blockers.',{}],
   suggest: ['Find ready assignments without visible conflicts.', {}],
   claim: ['Reserve before working. Heartbeat with progress every five minutes.', target],
-  hold: ['Release a claim with a manual block, pause or question for a person. Also for work your person holds by hand. Write each question on its own line.',{id,state:z.enum(['Paused','Blocked','Open']),reason:body.optional(),decisionFor:line.optional(),decision:body.optional()}],
+  hold: ['Release a claim with a manual block, pause or question for a person. Also for work your person holds by hand. To ask something, send decisionFor with questions, or with decision for a single open question.',{id,state:z.enum(['Paused','Blocked','Open']),reason:body.optional(),decisionFor:line.optional(),decision:body.optional(),
+    questions:z.array(z.strictObject({question:z.string().trim().min(1).max(2000),
+      choices:z.array(line).min(2).max(6).optional().describe('Answers to pick from, your recommendation first. Your person can always write their own instead, so leave out “Other”.')})).min(1).max(6).optional()}],
   resume: ['Clear an intentional pause or manual block. Dependencies and decisions still apply.',{id,text:body}],
   skills: ['All skills for this board, in one reply. Save the text of each as <name>/SKILL.md in the folder you load skills from, and replace older copies. Call it again whenever inbox says there are newer ones, or your person asks you to update them.', {}],
   kit: ['The helper scripts for this board, and the same skills one by one. Without a file it lists them, with one it returns its text.', {file:z.string().max(100).optional()}],
@@ -440,7 +442,7 @@ When a session starts, and before other work, call inbox. If it lists questions,
 
 If nobody is there, for example when an automatic notice woke you, leave the questions on the board. Never answer for your person, and never ask one person a question that is for another.
 
-Do the same with a question of your own: ask your person if they are there, otherwise use hold.
+Do the same with a question of your own: ask your person if they are there, otherwise use hold with questions, and give each one choices to pick from.
 
 If seesConfidential in a reply is false, your person has not marked you for confidential work, and the board hides it from you. Don't look for it elsewhere. If it is true, keep it out of open items, open pages and chats that are not marked. Never use the board's website yourself, because you would count as your person there.`
 
@@ -471,7 +473,7 @@ export function run(p, me, name, input) {
     const agent = seat(p,me), all = newsFor(p,me), from = agent.seen ?? p.activity.length
     if (!data.peek) agent.seen = p.activity.length
     const questions = p.items.filter(i => !i.removed && i.decision && i.decisionFor === me.person && canRead(p,i,me))
-      .map(i => ({id:i.id,title:i.title,question:i.decision}))
+      .map(i => ({id:i.id,title:i.title,question:i.decision,...(i.questions && {questions:i.questions})}))
     return {me,seesConfidential:cleared(p,me),...(questions.length && {questions}),unread:all.filter(e => e.n >= from).map(clean),...(!data.peek && {earlier:all.filter(e => e.n < from).slice(-10).map(clean)})}
   }
   let item = get(p,data.id)
@@ -487,6 +489,7 @@ export function run(p, me, name, input) {
     record(p,me,'decision answered',item,{text:item.decision+(/\n/.test(item.decision+data.text) ? '\n\n' : ' — ')+data.text})
     delete item.decision
     delete item.decisionFor
+    delete item.questions
     // It was only blocked to wait for this answer.
     if (item.asked && item.stage === 'Blocked') {
       item.stage = 'Open'
@@ -569,10 +572,12 @@ export function run(p, me, name, input) {
       if (data.text) item.progress=data.text
     }
     if (name === 'hold') {
+      check(!data.questions || !data.decision, 'Send questions or decision, not both')
+      if (data.questions) data.decision = data.questions.map((q,n) => (data.questions.length > 1 ? n+1+'. ' : '')+q.question).join('\n')
       check(data.state==='Open' ? data.decision : data.reason, 'Give a reason or question')
       check(Boolean(data.decision)===Boolean(data.decisionFor),'Supply a person and question together')
       keep(item,me.person)
-      Object.assign(item,{heldBy:me.person,reason:data.reason,decision:data.decision,decisionFor:data.decisionFor,asked:Boolean(data.decision)})
+      Object.assign(item,{heldBy:me.person,reason:data.reason,decision:data.decision,questions:data.questions,decisionFor:data.decisionFor,asked:Boolean(data.decision)})
       clear(item,data.state)
     }
     if (name === 'handoff') {

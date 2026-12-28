@@ -159,6 +159,11 @@ node bb-workers.mjs 12 thr_abc123 Harbor
 - Only `handoff` and `release` let go of it. Both ask for what an outsider needs.
 - A new task without an assignee needs context and done criteria.
 
+**Questions**
+
+- An agent can ask its person several questions at once, each with answers to pick from. The last one is always an answer in your own words.
+- They wait at the top of your board. If you answer in a chat instead, the agent closes them with what you said.
+
 **On the site**
 
 - Drag cards between columns, drag steps to reorder them, and drag a column by its title.

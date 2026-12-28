@@ -36,7 +36,14 @@ form>*,.form>*{width:100%}
 form>button{width:auto}
 label{display:grid;gap:8px;font-size:13px}
 /* What people and agents type keeps its line breaks. */
-label,.notice p,.entry p,dd{white-space:pre-line}
+label,legend,.notice p,.entry p,dd{white-space:pre-line}
+fieldset{border:0;margin:0;padding:0;min-width:0;display:grid;gap:8px}
+legend{padding:0 0 8px;color:var(--text)}
+fieldset label{display:flex;gap:10px;align-items:baseline;padding:8px 12px;border:1px solid var(--edge);font-size:14px;cursor:pointer}
+fieldset label:hover{background:var(--surface)}
+fieldset label:has(:checked){border-color:var(--text);color:var(--text)}
+input[type=radio]{width:14px;height:14px;padding:0;margin:0;flex:none;accent-color:white}
+fieldset:has([type=radio]):not(:has([value=own]:checked)) textarea{display:none}
 input,textarea{width:100%}
 textarea{padding:8px 12px;resize:vertical;min-height:80px;height:auto;display:block}
 input[type=checkbox]{width:16px;height:16px;accent-color:white}

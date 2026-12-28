@@ -1205,3 +1205,26 @@ test('Browsers keep scripts for one release, and nothing else',async t=>{
   assert.ok(packed(await act('board')))
   assert.ok(!packed(await act('register',{agent:'New',confidential:false})))
 })
+
+test('Questions can come with answers to pick from',()=>{
+  const p=example(), {id}=human(p,mira,'create_task',work), item=p.items[id-1]
+  run(p,scout,'claim',{id})
+  const ask=questions=>run(p,scout,'hold',{id,state:'Open',decisionFor:'Mira',...questions})
+  assert.throws(()=>ask({questions:[{question:'Only one?',choices:['Yes']}]}))
+  assert.throws(()=>ask({decision:'Both?',questions:[{question:'Both?'}]}),/not both/)
+  const questions=[{question:'Delete the old copies?',choices:['Yes (recommended)','No']},{question:'What should the page say?'}]
+  ask({questions})
+  assert.equal(item.decision,'1. Delete the old copies?\n2. What should the page say?')
+  assert.deepEqual(run(p,scout,'inbox',{}).questions[0].questions,questions)
+  assert.deepEqual(view(p,mira).items.find(i=>i.id===id).questions,questions)
+  human(p,mira,'answer',{id,text:'1. No\n2. Nothing'})
+  assert.equal(item.questions,undefined)
+  assert.match(p.activity.at(-1).text,/copies\?\n2\. What.*\n\n1\. No\n2\. Nothing$/s)
+  run(p,scout,'claim',{id})
+  ask({questions:[{question:'Blue?',choices:['Yes','No']}]})
+  assert.equal(item.decision,'Blue?')
+  human(p,mira,'answer',{id,text:'Yes'})
+  run(p,scout,'claim',{id})
+  ask({decision:'And now?'})
+  assert.equal(item.questions,undefined)
+})

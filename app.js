@@ -292,6 +292,12 @@ function boardPage() {
 function entries(labels,values) {
   return '<dl>'+all(Object.entries(labels),([k,label])=>values[k]?`<dt>${esc(label)}</dt><dd>${refs(esc(values[k]))}</dd>`:'')+'</dl>'
 }
+// One question of the answer dialog. The last choice is always an answer in your own words.
+const picks = (q,n) => {
+  const own=`<textarea name="own${n}" aria-label="Your own answer" ${q.choices?'placeholder="Your own answer"':'required'}></textarea>`
+  return `<fieldset><legend>${refs(esc(q.question))}</legend>${q.choices?all(q.choices,(c,k)=>`<label><input type="radio" name="q${n}" value="${k}" required>${esc(c)}</label>`)+
+    `<label><input type="radio" name="q${n}" value="own" required>Something else</label>`:''}${own}</fieldset>`
+}
 const asks = i => (i.decision.includes('\n')?'\n':' · ')+refs(esc(i.decision))
 function activity(list) {
   return all(list.toReversed(),a=>`<article class="entry"><div class="spread"><span><b>${esc(a.action.replaceAll('_',' '))}</b>
@@ -597,6 +603,9 @@ async function action(name,args) {
   if (result.reminder) toast(result.reminder)
 }
 
+dialog.addEventListener('change',event=>{
+  if (event.target.value==='own') event.target.closest('fieldset').querySelector('textarea').focus()
+})
 document.addEventListener('submit',async event=>{
   event.preventDefault()
   const el=event.target
@@ -615,7 +624,16 @@ document.addEventListener('submit',async event=>{
     if (!args.thread.trim()) delete args.thread
   }
   if (name==='draft_docs') args.items=split(args.items).map(Number)
-  if (name==='hold') for (const k of ['reason','decisionFor','decision']) if (!args[k]) delete args[k]
+  if (name==='hold') {
+    const choices=args.choices.split('\n').map(c=>c.trim()).filter(Boolean)
+    if (choices.length && args.decision.trim()) Object.assign(args,{questions:[{question:args.decision,choices}],decision:''})
+    for (const k of ['reason','decisionFor','decision','choices']) if (!args[k] || k==='choices') delete args[k]
+  }
+  if (name==='answer' && item(args.id)?.questions) {
+    const answers=item(args.id).questions.map((q,n)=>!q.choices || args['q'+n]==='own' ? args['own'+n].trim() : q.choices[args['q'+n]])
+    if (!answers.every(Boolean)) return toast('Write your own answer, or pick another one')
+    args={id:args.id,text:answers.length>1 ? answers.map((a,n)=>`${n+1}. ${a}`).join('\n') : answers[0]}
+  }
   if (name==='move' && args.before) args.before=Number(args.before)
   if (name==='access') args={id:args.id,...JSON.parse(args.target),allow:true}
   event.submitter.disabled=true
@@ -676,8 +694,8 @@ document.addEventListener('click',async event=>{
     if (cmd==='new') return editor()
     if (cmd==='part') return editor({},item(id))
     if (cmd==='edit') return editor(item(id))
-    if (cmd==='answer') return show('Your answer',form(cmd,field('text',item(id).decision,'','area'),'Save',id),id)
-    if (cmd==='hold') return show('Pause or ask',form(cmd,'<label>State<select name="state">'+options(['Paused','Blocked','Open'])+'</select></label>'+field('reason','Reason for pause or block','','area','')+field('decisionFor','Decision needed from','','text','')+field('decision','Question · required for Open','','area',''),'Release claim',id),id)
+    if (cmd==='answer') return show('Your answer',form(cmd,item(id).questions ? all(item(id).questions,picks) : field('text',item(id).decision,'','area'),'Save',id),id)
+    if (cmd==='hold') return show('Pause or ask',form(cmd,'<label>State<select name="state">'+options(['Paused','Blocked','Open'])+'</select></label>'+field('reason','Reason for pause or block','','area','')+field('decisionFor','Decision needed from','','text','')+field('decision','Question · required for Open','','area','')+field('choices','Answers to pick from, one per line · optional','','area',''),'Release claim',id),id)
     if (cmd==='import') return show('Preview steps',form('preview','<input type="file" aria-label="Steps JSON" name="file" accept=".json" required>','Preview'))
     if (cmd==='draft') return show('New page',form('draft_docs',field('title','Title')+field('text','Everything worth keeping, in Markdown','','area','required rows="14"')+field('items','About these items · numbers, separated by commas','','text',''),'Save as draft'))
     if (cmd==='handoff') return show('Hand off for review',form(cmd,all(Object.entries(handoff),([k,v])=>field(k,v,'','area')),'Send to review',id),id)
