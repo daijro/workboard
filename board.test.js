@@ -654,6 +654,12 @@ test('One tool can be called from a shell',async t=>{
   assert.match((await call('atlas-42','claim','{"id":1}')).err,/Already claimed by Mira/)
   assert.match((await call('nobody','board')).err,/does not know this token/)
   assert.ok(JSON.parse((await call('scout-17','tools')).out).some(tool=>tool.name==='record_decision'))
+  const mcp='http://127.0.0.1:'+server.address().port+'/orchard/skyline/mcp'
+  for (let n=0,status;status!==429;n++) {
+    ({status}=await fetch(mcp,{method:'POST',headers:{Authorization:'Bearer atlas-42'},body:'{}'}))
+    assert.ok(n<=120)
+  }
+  assert.match((await call('atlas-42','board')).err,/Too many calls.*Wait \d+ seconds/)
 })
 
 test('An agent reports on what its person holds without taking it, and on nothing else',()=>{

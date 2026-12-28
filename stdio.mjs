@@ -19,6 +19,7 @@ async function send(line) {
   if (response.status >= 300 && response.status < 400 || response.headers.get('content-type')?.startsWith('text/html'))
     throw Error('Cloudflare wants a new sign-in. Ask your person to reconnect the VPN (WARP) on this computer, then try again.')
   if (response.status === 401) throw Error('The board does not know this token. Ask your person for a new one.')
+  if (response.status === 429) throw Error('Too many calls in one minute. Wait '+response.headers.get('retry-after')+' seconds, then go on. board returns every item in one call.')
   if (!response.ok) throw Error('Board unavailable or access denied')
   return response.status === 202 ? undefined : response.json()
 }
