@@ -215,7 +215,7 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   await call('record_decision',{title:'Ship on Friday',text:'Because of the holiday',id:2})
   await call('record_decision',{title:'Giraffe budget',text:'Stays private'})
   assert.ok((await call('record_decision',{title:'No',text:'access',id})).isError)
-  assert.match(await decided('Mira'),/Ship on Friday.*Because of the holiday.*Leon, written down by an agent/s)
+  assert.match(await decided('Mira'),/Ship on Friday.*Because of the holiday.*Leon, written down by their agent \w+/s)
   assert.doesNotMatch(await decided('Mira'),/Giraffe/)
   assert.match(await decided('Leon'),/Giraffe budget/)
   for (const route of ['docs/','docs/search.json','docs/_board/1']) {
@@ -1223,8 +1223,13 @@ test('Questions can come with answers to pick from',()=>{
   assert.equal(item.decision,'1. Delete the old copies?\n2. What should the page say?')
   assert.deepEqual(run(p,scout,'inbox',{}).questions[0].questions,questions)
   assert.deepEqual(view(p,mira).items.find(i=>i.id===id).questions,questions)
+  // The card says whose agent asks, also when somebody else writes about it later.
+  human(p,mira,'note',{id,text:'Thinking'})
+  const {askedBy}=view(p,mira).items.find(i=>i.id===id)
+  assert.deepEqual([askedBy.person,askedBy.agent,askedBy.at],['Mira','Scout',p.activity.findLast(a=>a.action==='hold').at])
   human(p,mira,'answer',{id,text:'1. No\n2. Nothing'})
   assert.equal(item.questions,undefined)
+  assert.equal(view(p,mira).items.find(i=>i.id===id).askedBy,undefined)
   assert.match(p.activity.at(-1).text,/copies\?\n2\. What.*\n\n1\. No\n2\. Nothing$/s)
   run(p,scout,'claim',{id})
   ask({questions:[{question:'Blue?',choices:['Yes','No']}]})

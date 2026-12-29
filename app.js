@@ -289,8 +289,8 @@ function drawLanes() {
     }))
   grids = [columns,...cardGrids]
   cardGrids.forEach(g=>g.layout(true))
-  for (const el of document.querySelectorAll('.scroll,.lanes-scroll')) {
-    const key=el.closest('.lane')?.dataset.stage || 'across'
+  for (const el of document.querySelectorAll('.scroll,.lanes-scroll,.asks')) {
+    const key=el.closest('.lane')?.dataset.stage || el.className
     el.scrollTop=el.scrollLeft=scrolls[key] || 0
     el.onscroll=()=>scrolls[key]=el.scrollTop || el.scrollLeft
   }
@@ -300,6 +300,7 @@ function drawLanes() {
 function boardPage() {
   const tags = [...new Set(board.items.flatMap(i=>i.tags))]
   const lapsed = board.notices.findLast(n=>n.action==='claim expired' && board.activity.findLast(a=>a.id===n.id).at===n.at)
+  const mine = board.items.filter(i=>i.decision && i.decisionFor===board.me.person)
   main.innerHTML=`<div class="bar"><h1>Board</h1>
     ${board.items.some(i=>i.group)?`<div class="switch" role="group" aria-label="Show">${button('Tasks','view','','')}${button('Steps','view','steps','',glyph('steps'))}</div>`:''}
     <div class="grow"></div>
@@ -307,7 +308,7 @@ function boardPage() {
     ${tags.length?`<select id="filter" aria-label="Tag"><option value="">All tags</option>${options(tags)}</select>`:''}
     ${button('New task','new','','primary')}</div>
     ${lapsed?`<p class="notice">An agent stopped reporting, so its work is back with you. Its last progress is saved. ${button(item(lapsed.id).title,'open',lapsed.id,'ref')}</p>`:''}
-    ${all(board.items.filter(i=>i.decision && i.decisionFor===board.me.person),i=>`<p class="notice warn">Needs your answer${asks(i)} ${button(i.title,'open',i.id,'ref')}</p>`)}
+    ${mine.length?`<div class="asks">${all(mine,i=>question(i,true))}</div>`:''}
     <div class="lanes-scroll"><div id="lanes"></div></div><div id="restricted"></div>`
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',(b.dataset.id==='steps')===steps)
   if (tags.length) {
@@ -327,7 +328,13 @@ const picks = (q,n) => {
   return `<fieldset><legend>${refs(esc(q.question))}</legend>${q.choices?all(q.choices,(c,k)=>`<label><input type="radio" name="q${n}" value="${k}" required>${esc(c)}</label>`)+
     `<label><input type="radio" name="q${n}" value="own" required>Something else</label>`:''}${own}</fieldset>`
 }
-const asks = i => (i.decision.includes('\n')?'\n':' · ')+refs(esc(i.decision))
+// A question that waits for a person, and whose agent asks it: "Mira’s Scout asks you".
+function question(i,titled) {
+  const a=i.askedBy, me=i.decisionFor===board.me.person, web=a.agent==='Web'
+  return `<section class="ask"><div class="spread"><span class="row">${web?'':face(a)}<span><b>${esc(web?a.person:a.person+'’s '+a.agent)}</b> asks ${me?'you':esc(i.decisionFor)}</span></span>${a.at?`<small>${when(a.at)}</small>`:''}</div>
+    <p>${refs(esc(i.decision))}</p>
+    ${titled || me?`<div class="spread">${titled?button(i.title,'open',i.id,'link'):'<span></span>'}${me?button('Answer','answer',i.id,'primary'):''}</div>`:''}</section>`
+}
 function activity(list) {
   return all(list.toReversed(),a=>`<article class="entry"><div class="spread"><span><b>${esc(a.action.replaceAll('_',' '))}</b>
     ${item(a.id) && a.id!==focusId?button(item(a.id).title,'open',a.id,'link'):''}</span><small>${who(a.actor)} · ${when(a.at)}</small></div>
@@ -549,6 +556,8 @@ function detail(id,refresh=false) {
   const open=refresh ? [...dialog.querySelectorAll('details')].map(d=>d.open) : []
   const comments=history.filter(a=>a.action==='note'), log=history.filter(a=>a.action!=='note')
   const done=list.filter(c=>c.stage==='Done').length
+  // The question has a card of its own.
+  const waits=i.blockedBy.filter(b=>!b.startsWith('Decision from '))
   const pages=board.docs.filter(d=>[i,...list].some(c=>d.items.includes(c.id)))
   show(i.title,`
     <div class="row meta"><select id="stage" aria-label="Status" style="color:${colors[lane(i)]}">${all(stages,s=>`<option ${s===lane(i)?'selected':''}>${s}</option>`)}</select>
@@ -557,8 +566,8 @@ function detail(id,refresh=false) {
     ${crew(i).length?`<div class="row crew"><small>Working on it</small>${all(crew(i),a=>`<span title="${signed(a)}">${face(a)} ${esc(a.agent)}</span>`)}</div>`:''}
     ${item(i.parent)?`<button type="button" class="link back" data-do="open" data-id="${i.parent}">${icon('chevron-left')}${esc(item(i.parent).title)}</button>`:''}
     ${i.contextHtml?`<div class="prose">${refsIn(i.contextHtml)}</div>`:''}
-    ${i.blockedBy.length && i.stage!=='Done'?`<p class="notice bad">${blocked(i)}</p>`:''}
-    ${i.decision?`<div class="notice warn"><p>${esc(i.decisionFor===board.me.person?'Needs you':'Needs '+i.decisionFor)}${asks(i)}</p>${i.decisionFor===board.me.person?button('Answer','answer',id):''}</div>`:''}
+    ${waits.length && i.stage!=='Done'?`<p class="notice bad">${blocked({...i,blockedBy:waits})}</p>`:''}
+    ${i.decision?question(i):''}
     ${all(i.warnings.filter(w=>i.stage!=='Done' && !list.some(c=>c.id===w.id)),w=>`<p class="notice warn">Touches ${esc(w.paths.join(', '))}, like ${button(w.title,'open',w.id,'ref')}</p>`)}
     ${list.length?`<ol class="steps">${all(list,stepRow)}</ol>`:''}
     ${i.progressHtml?`<h2>Progress</h2><div class="prose">${refsIn(i.progressHtml)}</div>`:''}

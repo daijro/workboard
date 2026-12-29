@@ -230,7 +230,7 @@ export function handbook({name,docs,repos,decisions=[]},root='',brand='Work Boar
   // Every decision keeps its entry, even when its text may not be shown on a page.
   const safe = (text,instead) => forbidden.test(text) ? instead : text.split(/\n+/).map(literal).join('\\\n')
   if (decisions.length) files.push({file:'decisions.md',raw:`---\nlabel: Decisions\ngroup: History\nicon: file\norder: ${files.length}\n---\n# Decisions\n\n`+
-    decisions.toReversed().map(d=>`## ${safe(d.title,'Decision')}\n\n${safe(d.text,'This one names something private. Read it in the board activity.')}\n\n${literal(d.person)}${d.agent === 'Web' ? '' : ', written down by an agent'} · ${new Date(d.at).toISOString().slice(0,10)}`).join('\n\n')})
+    decisions.toReversed().map(d=>`## ${safe(d.title,'Decision')}\n\n${safe(d.text,'This one names something private. Read it in the board activity.')}\n\n${literal(d.person)}${d.agent === 'Web' ? '' : ', written down by their agent '+literal(d.agent)} · ${new Date(d.at).toISOString().slice(0,10)}`).join('\n\n')})
   return buildSite(files,{name,footer:[...new Set([brand,name])].join(' · '),base:root+'docs/_board/'})
 }
 

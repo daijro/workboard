@@ -306,7 +306,9 @@ export function view(p,me) {
   const ranks = new Map(inOrder(visible).map((i,n) => [i.id,n]))
   const items = visible.map(i => {
     const { grants, owners, lane, shared, unshared, ...item } = i
-    return { ...item, ...(shared && {sharedWith:shared.with,keptBy:i.owner ? undefined : shared.keepers?.map(name => name+' · '+shared.with)}), rank:ranks.get(i.id), stage:stage(p,i,me), group:children(p,i).length > 0,
+    // Who asked is in the history: the last pause is the one with the question.
+    const ask = i.decision && p.activity.findLast(a => a.id === i.id && a.action === 'hold')
+    return { ...item, ...(i.decision && {askedBy:{...(ask?.actor ?? i.author),at:ask?.at}}), ...(shared && {sharedWith:shared.with,keptBy:i.owner ? undefined : shared.keepers?.map(name => name+' · '+shared.with)}), rank:ranks.get(i.id), stage:stage(p,i,me), group:children(p,i).length > 0,
       grants: i.author.person === me.person && me.thread === 'web:'+me.person ? grants : undefined,
       blockers:i.blockers.filter(id => ids.has(id)), blockedBy:blockers(p,i,me),
       warnings:overlaps(p,i,visible), mine:same(i.owner,me) }
@@ -333,7 +335,7 @@ export function view(p,me) {
   const drafts = p.drafts.filter(d => d.author.person === me.person && me.thread === 'web:'+me.person)
   const docs = about(p,ids).map(({text,...d}) => d)
   // Only the site draws pictures. Agents get the names.
-  const faces = byHand(me) ? (p.faces || []).filter(f => items.some(i => [i.owner,...(i.workers || [])].some(a => a?.person === f.person && a.agent === f.agent))) : undefined
+  const faces = byHand(me) ? (p.faces || []).filter(f => items.some(i => [i.owner,i.askedBy,...(i.workers || [])].some(a => a?.person === f.person && a.agent === f.agent))) : undefined
   const links = (p.links || []).map(({name,person,logo,url,items}) => ({name,person,url,items,...(byHand(me) && logo && {logo:logo.data})}))
   return { seesConfidential:cleared(p,me), links, faces, agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
     workload:workload(p,items), suggestions }
