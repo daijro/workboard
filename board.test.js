@@ -1595,3 +1595,18 @@ test('From a shared mail service only the emails of the chosen addresses reach t
   assert.equal(list()[0].count,3)
   assert.deepEqual(box.summary('a').accounts[0].own,['support@v.example','hello@v.example'])
 })
+
+test('Only a real change on one board is news on the other',()=>{
+  const {p,q,sync}=twoBoards(), {id}=human(p,mira,'create_task',work), there=()=>view(q,mira).items[0]
+  human(p,mira,'share',{id,link:'Orchard'}); run(p,scout,'claim',{id}); sync()
+  // Its holder's claim runs out and is taken again. Nobody over there is told that it moved, because it did not.
+  human(q,mira,'note',{id:1,text:'Watching'}); run(q,scout,'note',{id:1,text:'Me too'}); run(q,scout,'inbox',{}); sync()
+  const moves=()=>q.activity.filter(a=>a.id===1 && /^(moved|claim)/.test(a.action)).length, count=moves()
+  for (let n=0;n<3;n++) { p.items[id-1].until=1; expire(p); later(); sync(); assert.equal(there().owner.agent,'Web'); run(p,scout,'claim',{id}); later(); sync(); assert.equal(there().owner.agent,'Scout') }
+  assert.equal(moves(),count)
+  assert.deepEqual(run(q,scout,'inbox',{}).unread,[])
+  // A real change is news.
+  run(p,scout,'hold',{id,state:'Paused',reason:'Lunch'}); later(); sync()
+  assert.deepEqual(run(q,scout,'inbox',{}).unread.map(e=>e.what),['moved to Paused'])
+  run(p,scout,'resume',{id,text:'Back'}); run(p,scout,'claim',{id}); later(); sync()
+})

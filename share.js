@@ -180,13 +180,15 @@ function takeStatus(p,i,r,link) {
   } else if (r.statusAt <= s.statusAt) return
   const who = holder || by ? visitor(holder || by,link.name) : courier(link.name)
   const reason = waits.includes(stage) ? incoming(p,r.status.reason,link.name) || 'No reason given' : '', progress = incoming(p,r.status.progress,link.name)
-  const changed = i.stage !== stage || i.owner?.thread !== (holder ? who.thread : undefined)
+  // A person and their agent often take turns holding it. That moves nothing, so nobody hears of it. Losing a claim to the other board does count.
+  const moves = i.stage !== stage || (holder && ours), taken = holder && i.owner?.person !== who.person
   clear(i,stage)
   for (const key of ['completedBy','reason','heldBy']) delete i[key]
   if (holder) i.owner = who
   if (stage === 'Done') i.completedBy = who
   if (reason) Object.assign(i,{reason,heldBy:who.person})
-  if (changed) record(p,who,'moved to '+stage,i,reason && {text:reason})
+  if (moves) record(p,who,'moved to '+stage,i,reason && {text:reason})
+  else if (taken) record(p,who,'claim',i)
   if (progress && progress !== i.progress) {
     i.progress = progress
     record(p,who,'progress',i,{text:progress})
