@@ -95,6 +95,17 @@ export function emailTab({post,board,main,esc,all,toast}) {
       if (mail) { mail.scrollIntoView({block:'center'}); mail.classList.add('found') }
     } catch(e) { toast(e.message) }
   }
+  // The edge of the list can be dragged, or moved with the arrow keys. This browser remembers it.
+  function grip() {
+    const el=$('.grip'), list=$('.chats'), set=w=>{ $('#mail').style.setProperty('--list',w ? w+'px' : ''); el.setAttribute('aria-valuenow',list.offsetWidth) }
+    const keep=()=>{ try { localStorage.setItem('mail-list',list.offsetWidth) } catch {} }
+    try { set(Number(localStorage.getItem('mail-list'))) } catch {}
+    el.onpointerdown=e=>el.setPointerCapture(e.pointerId)
+    el.onpointermove=e=>{ if (el.hasPointerCapture(e.pointerId)) set(e.clientX-list.getBoundingClientRect().left) }
+    el.onlostpointercapture=keep
+    el.onkeydown=e=>{ const by={ArrowLeft:-20,ArrowRight:20}[e.key]; if (by) { e.preventDefault(); set(list.offsetWidth+by); keep() } }
+    el.ondblclick=()=>{ set(0); try { localStorage.removeItem('mail-list') } catch {} }
+  }
   const signIn = again => `<form data-action="mail_add"><label>Email address<input name="address" type="email" required autocomplete="off" value="${esc(again || '')}"></label>
     <label>App password<input name="password" type="password" required autocomplete="new-password"></label>
     <details><summary>Server and user name</summary><p>Only if the board does not find them by itself.</p><label>IMAP server<input name="host" autocomplete="off" placeholder="imap.example.org"></label><label>User name<input name="user" autocomplete="off"></label></details>
@@ -109,9 +120,10 @@ export function emailTab({post,board,main,esc,all,toast}) {
       }
       const first=!$('#mail')
       if (first) {
-        main.innerHTML=`<div id="mail"><div class="rail" role="navigation" aria-label="Inboxes"></div><section class="chats" aria-label="Conversations"><div class="title"></div><div class="seek"><input type="search" placeholder="Search" aria-label="Search emails" value="${esc(search)}"><button data-do="inbox-real" aria-pressed="${real}" title="Only emails that people wrote. Leaves out newsletters, receipts, codes and automatic notices">${icon('filter')}Real</button></div><div class="list"></div></section><section class="chat" aria-label="Conversation"></section></div>`
+        main.innerHTML=`<div id="mail"><div class="rail" role="navigation" aria-label="Inboxes"></div><section class="chats" aria-label="Conversations"><div class="title"></div><div class="seek"><input type="search" placeholder="Search" aria-label="Search emails" value="${esc(search)}"><button data-do="inbox-real" aria-pressed="${real}" title="Only emails that people wrote. Leaves out newsletters, receipts, codes and automatic notices">${icon('filter')}Real</button></div><div class="list"></div><div class="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the list" title="Drag to resize. Double-click for the normal width"></div></section><section class="chat" aria-label="Conversation"></section></div>`
         let wait
         $('.chats input').oninput=e=>{ search=e.target.value.trim(); clearTimeout(wait); wait=setTimeout(load,250) }
+        grip()
         rows()
         conversation()
       }
