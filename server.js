@@ -14,7 +14,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, linkFor, web, human, join as joinBoard } from './members.js'
 import { exchange } from './share.js'
 import { mailbox } from './mail.js'
-import { tools, instructions, check, cleared, seat, record, Refused, expire, run, view, withNews } from './board.js'
+import { tools, instructions, check, byHand, cleared, seat, record, Refused, expire, run, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 import { addPages, compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
@@ -202,11 +202,11 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
     attached:path => JSON.parse(load.get(path).state).items.flatMap(i => i.removed ? [] : i.mails || []),
     announce:path => { const p = JSON.parse(load.get(path).state); for (const stream of streams) if (stream.path === path) stream.send(p) }})
 
-  // Imported pages belong to the person who imported them. Others only learn of a page once it is opened.
+  // Imported pages belong to the person who imported them, and everyone on the board can read them. The agents of others only learn of a page once it is opened.
   // With sharedDocs the handbook belongs to all members alike.
   const common = path => projects[path].sharedDocs === true
   const pagesFor = (path,p,me) => db.prepare('SELECT route, meta, octet_length(html) AS size FROM pages WHERE path=?').all(path)
-    .filter(row => common(path) || (p.pages?.person === me.person && cleared(p,me)) || p.pages?.open.includes(row.route))
+    .filter(row => common(path) || byHand(me) || (p.pages?.person === me.person && cleared(p,me)) || p.pages?.open.includes(row.route))
 
   // Decisions change now and then, but every docs page needs them. So each person's last version is kept.
   const books = new Map()

@@ -64,7 +64,7 @@ export function placePages(db,path,p,actor,site) {
   const index = searchIndex(site)
   for (const {html,body,slugs,links,...meta} of site.pages) insert.run(path,meta.route,JSON.stringify(meta),html,body)
   db.prepare('INSERT OR REPLACE INTO indexes VALUES (?,?)').run(path,index)
-  // Pages start closed to everyone but this person. What they opened before stays open.
+  // Pages start closed to the agents of others. What this person opened before stays open.
   p.pages = {person:actor.person,open:p.pages?.person === actor.person ? p.pages.open : []}
   record(p,actor,'imported '+site.pages.length+' docs pages')
   return site.pages.length
@@ -106,7 +106,7 @@ export function readDoc(db,path,{route,offset=0,version},size) {
 export function editDoc(db,path,p,me,{route,text,revision:read,old,new:next,note},common) {
   const page = getPage(db,path,route)
   check(page && (common || p.pages?.person === me.person))
-  check(common || me.thread === 'web:'+me.person || !p.pages.open.includes(route),'Everyone on the project can read this page, so only your person can change it')
+  check(common || me.thread === 'web:'+me.person || !p.pages.open.includes(route),'Every agent on the project can read this page, so only your person can change it')
   check(page.body.length <= editable,'This page is an archive and stays as it is')
   let body = text
   if (text === undefined) {

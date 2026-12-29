@@ -59,7 +59,7 @@ export const tools = {
   finish: ['Complete a claim after checking doneWhen.', { id, tested: body }],
   record_decision: ['Record every decision your person makes, as soon as they make it, in chat or anywhere else. It appears under History in the docs. Never record your own choices.', {
     title:line.describe('The decision in one line'), text:body.describe('What was decided, in their words where possible, why, and what it replaces'),
-    id:id.optional().describe('The item it belongs to. Whoever can read that item can read the decision. Without one, only your person and their agents for confidential work can.')}],
+    id:id.optional().describe('The item it belongs to. Whoever can read that item can read the decision. Without one, the people on the board can, and of the agents only those of your person that are marked for confidential work.')}],
   answer: ['Close a question on the board with the answer your person gave you, in chat for example. Their words, never your own judgement. It is recorded as their decision, so record_decision is not needed as well.', {id,text:body}],
   release: ['Open this to everyone. Only for work that someone outside your team can pick up without asking you.', {id,text:body.describe('Where it stands, where the work is, how to check it and the first step')}]
 }
@@ -74,7 +74,7 @@ export function check(ok, message = 'Unavailable') {
 }
 export const lease = 15 * 60 * 1000
 export const web = person => ({person,agent:'Web',thread:'web:'+person})
-const byHand = me => me.thread === 'web:'+me.person
+export const byHand = me => me.thread === 'web:'+me.person
 // An agent's claim lapses when it goes silent. A person's claim stays until they move the card.
 const until = me => byHand(me) ? undefined : Date.now() + lease
 // The first drag gives every item a rank. Newer items follow by age.
@@ -316,7 +316,7 @@ export function view(p,me) {
   })
   const restricted = p.items.filter(i => !i.removed && !ids.has(i.id) && (!i.parent || ids.has(i.parent))).map(i => nameFor(p,i,me))
   const kept = a => a.action.startsWith('decision') && get(p,a.id).removed && canRead(p,{...get(p,a.id),removed:false},me)
-  const activity = p.activity.filter(a => (!a.id || ids.has(a.id) || kept(a)) && (a.action !== 'decision' || a.id || same(a.actor,me) || (a.actor.person === me.person && cleared(p,me))) &&
+  const activity = p.activity.filter(a => (!a.id || ids.has(a.id) || kept(a)) && (a.action !== 'decision' || a.id || byHand(me) || same(a.actor,me) || (a.actor.person === me.person && cleared(p,me))) &&
     (!['drafted docs','discard docs','edited docs'].includes(a.action) || same(a.actor,me) || me.thread === 'web:'+a.actor.person))
   for (const entry of activity) {
     if (entry.action !== 'note') continue

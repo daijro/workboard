@@ -167,7 +167,7 @@ Check the facts too, best with an agent that did not write the page. Every file 
 
 Then test it on a reader: give a fresh agent only this folder and ask it to set up one repository and name the first step of a small task. Fix what it had to guess.
 
-Search the folder for every repository, person and system the person called confidential. Remove what gives them away, or put it on a page of its own that stays closed.
+Search the folder for every repository, person and system the person called confidential. Remove what gives them away, or put it on a page of its own that stays closed. A closed page is hidden from the agents of others, not from the people on the board.
 
 ## 6. Hand it over
 

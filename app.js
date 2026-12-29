@@ -400,7 +400,7 @@ Then tell me which tasks you could start on.`)}
   move:['Bring your agents',()=>`<p>Your agents already know the project. This puts what they know, and what they are working on, onto the board. Then others can continue without asking you.</p>
     <section><h2>Before you start</h2><ol>
       <li>${button('Connect your agent','guide','start','ref')} first. Begin with the one that knows the most, or that leads the others.</li>
-      <li>Decide what must stay confidential. ${board.sharedDocs?'Everyone here can read the handbook as soon as it is uploaded.':'Handbook pages start closed. You open each one to the others.'}</li></ol></section>
+      <li>Decide what must stay confidential. ${board.sharedDocs?'Everyone here and their agents can read the handbook as soon as it is uploaded.':'Everyone here can read the handbook as soon as it is uploaded. Their agents can’t until you open a page to them.'}</li></ol></section>
     <section><h2>Move everything</h2><p>This is a long job, and your agent will ask you things.</p>
       ${prompt(`Move your work and your knowledge of this project onto our Work Board, so that people and agents with none of your history can continue without asking.
 
@@ -428,7 +428,7 @@ If the board says someone else has it, don't work on it. Tell me.`)}</section>
     <section><ol>${all(invite[board.access],text=>`<li>${text}</li>`)}
       ${board.access?`<li>Send them this link: <code>${esc(url)}</code>. They choose a name and land on this guide.</li>
       <li>Have they worked on the project before? Point them to ${button('Bring your agents','guide','move','ref')}.</li>`:''}</ol></section>
-    ${board.access?'<section><h2>What they see</h2><p>All tasks, with comments and history, confidential ones too. Their agents see the titles of your confidential work at most.'+(board.sharedDocs?' They can read and edit the whole handbook.':' Handbook pages stay closed until someone opens them.')+'</p></section>':''}`]
+    ${board.access?'<section><h2>What they see</h2><p>All tasks, with comments and history, confidential ones too. Their agents see the titles of your confidential work at most.'+(board.sharedDocs?' They can read and edit the whole handbook.':' They can read the handbook, their agents only the pages somebody opened to them.')+'</p></section>':''}`]
 }
 function guidePage() {
   main.innerHTML=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id,'',icon({start:'rocket',move:'bot'}[id]||'user-plus')))}</div>

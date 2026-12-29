@@ -222,7 +222,7 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   await call('record_decision',{title:'Giraffe budget',text:'Stays private'})
   assert.ok((await call('record_decision',{title:'No',text:'access',id})).isError)
   assert.match(await decided('Mira'),/Ship on Friday.*Because of the holiday.*Leon, written down by their agent \w+/s)
-  assert.doesNotMatch(await decided('Mira'),/Giraffe/)
+  assert.match(await decided('Mira'),/Giraffe budget/)
   assert.match(await decided('Leon'),/Giraffe budget/)
   for (const tool of ['board','docs','suggest','rebuild_graph']) {
     const r = await call(tool)
@@ -509,7 +509,7 @@ test('Making work confidential hides it at once, keeps the group honest, and onl
   mark(mira,true,5)
   assert.equal(view(p,atlas).items.find(i=>i.id===4).stage,'In progress')
 })
-test('Imported pages stay closed until their owner opens them',async t=>{
+test('People read imported pages, the agents of others only once their owner opens them',async t=>{
   const folder=mkdtempSync('./.import-'), file=folder+'/project.sqlite', path='/orchard/skyline/'
   const server=serve({file}).listen(0,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve))
@@ -536,12 +536,16 @@ test('Imported pages stay closed until their owner opens them',async t=>{
     const read=await client.callTool({name:'read_doc',arguments:{route:path+'docs/secretplan'}})
     assert.equal(!read.isError && /Zebra body/.test(JSON.stringify(read)),allowed)
   }
+  // Leon reads it in any case, and never changes it or decides who may read it. His agent waits for the owner.
   const leonSees=async allowed=>{
-    assert.equal((await get('docs/secretplan','Leon')).status,allowed?200:400)
-    for (const route of ['docs/','docs/search.json','docs/_board/1']) assert.equal(/zebra|secretplan/i.test(await (await get(route,'Leon')).text()),allowed)
+    const page=await get('docs/secretplan','Leon')
+    assert.equal(page.status,200)
+    assert.doesNotMatch(await page.text(),/class="who"/)
+    for (const route of ['docs/','docs/search.json','docs/_board/1']) assert.match(await (await get(route,'Leon')).text(),/zebra|secretplan/i)
+    assert.equal((await act('edit_doc',{route:path+'docs/secretplan',old:'Zebra body',new:'Changed',note:'x'},'Leon')).status,400)
     await reads(agents[1],allowed)
   }
-  assert.match(await (await get('docs/secretplan','Mira')).text(),/Only you and your agents.*Zebra body/s)
+  assert.match(await (await get('docs/secretplan','Mira')).text(),/only your own agents.*Zebra body/s)
   assert.match(await (await get('docs/search.json','Mira')).text(),/Zebra body/)
   await reads(agents[0],true)
   await leonSees(false)
@@ -555,7 +559,8 @@ test('Imported pages stay closed until their owner opens them',async t=>{
   assert.doesNotMatch(await (await get('docs/secretplan','Leon')).text(),/class="who"/)
   page('later.md','Giraffe')
   importDocs(db,path,folder+'/pages',mira)
-  assert.equal((await get('docs/later','Leon')).status,400)
+  assert.equal((await get('docs/later','Leon')).status,200)
+  assert.ok((await agents[1].callTool({name:'read_doc',arguments:{route:path+'docs/later'}})).isError)
   await leonSees(true)
   await act('page',{route,open:false})
   await leonSees(false)
@@ -763,7 +768,8 @@ test('Handbook pages can be edited by their person and their agents, and no vers
   assert.match(await scoutCall('edit_doc',{route:path+'docs/log',old:'# Log',new:'# Log 2'}),/archive/)
   assert.match(await atlasCall('edit_doc',{route,old:'Stops',new:'Mine'}),/Unavailable/)
   assert.equal(await act('edit_doc',{route,old:'Stops',new:'Mine'},'Leon'),'Unavailable')
-  assert.equal(await act('read_doc',{route},'Leon'),'Unavailable')
+  assert.match(await atlasCall('read_doc',{route}),/Unavailable/)
+  assert.match((await act('read_doc',{route},'Leon')).text,/giraffe/)
   assert.doesNotMatch(JSON.stringify((await act('board',{},'Leon')).activity),/Zebras left/)
   assert.match(JSON.stringify((await act('board',{})).activity),/Zebras left/)
   await act('page',{route,open:true})
@@ -899,7 +905,7 @@ test('On a tailnet people are known by their device, agents by their token, and 
   const upload=()=>new Promise(resolve=>execFile(process.execPath,['stdio.mjs','import-docs',folder+'/pages'],{env:{BOARD_TOKEN:'scout-17',BOARD_URL:'http://127.0.0.1:'+open.address().port+'/orchard/skyline/mcp'}},(e,out,err)=>resolve(out||err)))
   assert.equal((await upload()).trim(),'{"pages":2}')
   const seen=await (await fetch('http://127.0.0.1:'+open.address().port+'/orchard/skyline/docs/',{headers:{cookie:'member=Leon'}})).text()
-  assert.doesNotMatch(seen,/guide\/map/)
+  assert.match(seen,/guide\/map/)
 })
 test('Only a release signed with the right key is installed, and never an older one',t=>{
   const folder=mkdtempSync('./.import-'), at=process.cwd()+'/'+folder

@@ -186,8 +186,8 @@ ${page.description ? `  <meta name="description" content="${esc(page.description
   <script src="${code}docs-open.js"></script>
   <main id="content">
     <article class="prose">
-${page.open === undefined && !page.common ? '' : `<p class="who" data-route="${esc(page.route)}">${page.common ? 'Everyone on this project can read and edit this page.' : page.open ? 'Everyone on this project can read this page.' : 'Only you and your agents can read this page.'}
-${page.common ? '' : `<button type="button" data-do="${page.open ? 'close' : 'open'}">${sign(page.open ? 'lock' : 'globe')}${page.open ? 'Make confidential' : 'Open to everyone'}</button>`}${page.editable ? ` <button type="button" data-do="edit">${sign('pencil')}Edit</button>` : ''}${page.changed ? ` <button type="button" data-do="earlier">${sign('history')}Earlier versions</button>` : ''}</p>`}${body}
+${page.open === undefined && !page.common ? '' : `<p class="who" data-route="${esc(page.route)}">${page.common ? 'Everyone on this project can read and edit this page.' : page.open ? 'Everyone on this project can read this page, and every agent.' : 'Everyone on this project can read this page, but only your own agents.'}
+${page.common ? '' : `<button type="button" data-do="${page.open ? 'close' : 'open'}">${sign(page.open ? 'lock' : 'globe')}${page.open ? 'Hide from other agents' : 'Open to all agents'}</button>`}${page.editable ? ` <button type="button" data-do="edit">${sign('pencil')}Edit</button>` : ''}${page.changed ? ` <button type="button" data-do="earlier">${sign('history')}Earlier versions</button>` : ''}</p>`}${body}
     </article>
     <footer>${esc(site.footer)}</footer>
     <nav class="pager" aria-label="Pages">${step(site.pages[at - 1], 'prev', 'Previous')}${step(site.pages[at + 1], 'next', 'Next')}</nav>
