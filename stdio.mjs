@@ -52,7 +52,8 @@ if (tool) {
       args = JSON.stringify({pages,...(['--add','--replace'].includes(process.argv[4]) && {[process.argv[4].slice(2)]:true})})
       tool = 'import_docs'
     }
-    if (tool === 'skills') {
+    // With JSON it is a call like any other, not a folder of that name.
+    if (tool === 'skills' && !args?.trim().startsWith('{')) {
       if (!args) throw Error('Name the folder you load skills from')
       await saveSkills(args)
     } else console.log(await call(tool,JSON.parse(args || '{}'),tool === 'tools' ? 'tools/list' : undefined))

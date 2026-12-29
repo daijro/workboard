@@ -1208,6 +1208,9 @@ test('Skills on a computer follow the board, and nothing but skills',async t=>{
   mkdirSync(folder+'/linked')
   symlinkSync('../linked',to+'/work-create')
   await call('inbox')
+  // Called like any other tool it prints them, and makes no folder of that name.
+  assert.equal(JSON.parse(await call('skills','{}')).skills.length,readdirSync('skills').length)
+  assert.ok(!existsSync('{}'))
   assert.match(await call('skills',to),/New: work-claim/)
   assert.equal(readFileSync(skill,'utf8'),readFileSync('skills/work-claim/SKILL.md','utf8'))
   assert.deepEqual(readdirSync(to),[...readdirSync('skills'),'mine'].sort())
