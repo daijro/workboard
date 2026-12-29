@@ -110,7 +110,9 @@ const attachments = (node,found = []) => {
 
 export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open = dial,call = ask,every = 60000} = {}) {
   db.exec(schema)
-  if (!db.prepare('PRAGMA table_info(mails)').all().some(c => c.name === 'real')) db.exec('ALTER TABLE mails ADD COLUMN real INTEGER')
+  const columns = db.prepare('PRAGMA table_info(mails)').all().map(c => c.name)
+  for (const column of ['real INTEGER','trashed TEXT']) if (!columns.includes(column.split(' ')[0])) db.exec('ALTER TABLE mails ADD COLUMN '+column)
+  db.exec('CREATE INDEX IF NOT EXISTS mails_trashed ON mails(path,thread,trashed)')
   // The filter may have changed since these were stored.
   const sorted = []
   for (const m of db.prepare('SELECT id,sender,subject,text,quoted,real FROM mails').iterate()) {
@@ -136,7 +138,7 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
   const about = a => [a.path,a.address,a.host].join('\n')
   const accounts = db.prepare('SELECT * FROM mail_accounts WHERE path=? ORDER BY id'), everyone = db.prepare('SELECT * FROM mail_accounts ORDER BY id'), account = db.prepare('SELECT * FROM mail_accounts WHERE id=?')
   const state = new Map(), parser = reader()
-  let closed, timer
+  let closed, timer, moved = 0
 
   const passwordOf = a => { try { return unseal(a.secret,about(a)) } catch { throw Error('Sign in again') } }
   async function visit(a,work) {
@@ -155,15 +157,15 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
     return [...new Set(['INBOX',use('\\Sent'),use('\\Archive')].filter(Boolean))]
   }
 
-  const known = db.prepare('SELECT thread FROM mails WHERE path=? AND message=?')
-  const insert = db.prepare(`INSERT INTO mails(path,account,folder,uid,message,thread,at,sender,people,subject,text,quoted,files,real) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  const known = db.prepare('SELECT thread,trashed FROM mails WHERE path=? AND message=?')
+  const insert = db.prepare(`INSERT INTO mails(path,account,folder,uid,message,thread,at,sender,people,subject,text,quoted,files,real,trashed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(account,message) DO UPDATE SET folder=excluded.folder, uid=excluded.uid, thread=excluded.thread`)
   const adopt = db.prepare('UPDATE mails SET thread=? WHERE path=? AND thread=?')
   function store(a,folder,uid,m,files) {
     const message = m.message || `<${uid}.${folder}@${a.address}>`, refs = [...new Set(m.refs)].filter(r => r !== message)
-    const thread = m.thread || known.get(a.path,message)?.thread || refs.map(r => known.get(a.path,r)?.thread).find(Boolean) || refs[0] || message
+    const before = known.get(a.path,message), thread = m.thread || before?.thread || refs.map(r => known.get(a.path,r)?.thread).find(Boolean) || refs[0] || message
     const [text,quoted] = Object.values(split(m.text)).map(part => part.slice(0,50000)), from = m.from || {name:'',address:'unknown'}
-    insert.run(a.path,a.id,folder,uid,message,thread,m.at,JSON.stringify(from),JSON.stringify({to:m.to,cc:m.cc}),m.subject,text,quoted,JSON.stringify(files),Number(real(from,m.subject,text,quoted)))
+    insert.run(a.path,a.id,folder,uid,message,thread,m.at,JSON.stringify(from),JSON.stringify({to:m.to,cc:m.cc}),m.subject,text,quoted,JSON.stringify(files),Number(real(from,m.subject,text,quoted)),before?.trashed ?? null)
     // Answers may arrive before what they answer.
     if (thread !== message) adopt.run(thread,a.path,message)
   }
@@ -267,21 +269,22 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
 
   const reads = {
     mail_threads(path,args) {
-      const {account:id,search,before,real:only} = z.strictObject({real:z.boolean().optional(),account:z.int().positive().optional(),search:z.string().trim().max(200).optional(),before:z.number().optional()}).parse(args)
+      const {account:id,search,before,real:only,trash} = z.strictObject({real:z.boolean().optional(),trash:z.boolean().optional(),account:z.int().positive().optional(),search:z.string().trim().max(200).optional(),before:z.number().optional()}).parse(args)
       const like = search ? '%'+search.replace(/[\\%_]/g,'\\$&')+'%' : null
       const rows = db.prepare(`SELECT thread, MAX(at) AS last FROM mails WHERE path=?1 AND (?2 IS NULL OR account=?2) AND (?3 IS NULL OR subject LIKE ?3 ESCAPE '\\' OR text LIKE ?3 ESCAPE '\\' OR sender LIKE ?3 ESCAPE '\\' OR people LIKE ?3 ESCAPE '\\') AND (?5 = 0 OR real = 1)
-        GROUP BY thread HAVING last < ?4 ORDER BY last DESC LIMIT ${page+1}`).all(path,id ?? null,like,before ?? 8.64e15,Number(only ?? false))
+        AND EXISTS(SELECT 1 FROM mails AS m WHERE m.path=mails.path AND m.thread=mails.thread AND m.trashed IS NULL) = ?6
+        GROUP BY thread HAVING last < ?4 ORDER BY last DESC LIMIT ${page+1}`).all(path,id ?? null,like,before ?? 8.64e15,Number(only ?? false),Number(!trash))
       const ours = new Set(accounts.all(path).flatMap(own))
       return {more:rows.length > page,threads:rows.slice(0,page).map(({thread,last}) => {
         const every = inThread.all(path,thread), mails = once(every), end = mails.at(-1), senders = mails.map(m => JSON.parse(m.sender))
         const others = [...new Map(mails.flatMap(m => [JSON.parse(m.sender),...JSON.parse(m.people).to]).filter(w => !ours.has(w.address.toLowerCase())).map(w => [w.address.toLowerCase(),called(w)])).values()]
-        return {thread,last,count:mails.length,subject:title(mails[0].subject),people:others.length ? others.slice(0,4) : [called(senders[0])],from:senders.at(-1),text:end.text.slice(0,160),accounts:[...new Set(every.map(m => m.account))]}
+        return {thread,last,count:mails.length,subject:title(mails[0].subject),people:others.length ? others.slice(0,4) : [called(senders[0])],from:senders.at(-1),text:end.text.slice(0,160),accounts:[...new Set(every.map(m => m.account))],top:Math.max(...every.map(m => m.id)),...(trash && {by:end.trashed})}
       })}
     },
     mail_thread(path,args) {
-      const {thread,id} = z.strictObject({thread:z.string().max(1000).optional(),id:z.int().positive().optional()}).parse(args), found = thread ?? threadOf(path,id), sources = new Map(accounts.all(path).map(a => [a.id,a])), mails = found ? once(inThread.all(path,found)).slice(-300) : []
+      const {thread,id} = z.strictObject({thread:z.string().max(1000).optional(),id:z.int().positive().optional()}).parse(args), found = thread ?? threadOf(path,id), sources = new Map(accounts.all(path).map(a => [a.id,a])), every = found ? inThread.all(path,found) : [], mails = once(every).slice(-300)
       check(mails.length,'This email is no longer here')
-      return {thread:found,subject:title(mails[0].subject),mails:mails.map(({id,account,at,sender,people,subject,text,quoted,files}) => ({id,account,at,from:JSON.parse(sender),...JSON.parse(people),subject,text,quoted,files:JSON.parse(files).map(({name,size,part}) => ({name,size,open:Boolean(part)})),original:!service(sources.get(account) || {host:''})}))}
+      return {thread:found,top:Math.max(...every.map(m => m.id)),trashed:every.every(m => m.trashed),subject:title(mails[0].subject),mails:mails.map(({id,account,at,sender,people,subject,text,quoted,files}) => ({id,account,at,from:JSON.parse(sender),...JSON.parse(people),subject,text,quoted,files:JSON.parse(files).map(({name,size,part}) => ({name,size,open:Boolean(part)})),original:!service(sources.get(account) || {host:''})}))}
     }
   }
 
@@ -313,9 +316,20 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
       state.delete(id)
       return {address:a.address}
     },
-    renamed:(path,from,to) => db.prepare('UPDATE mail_accounts SET person=? WHERE path=? AND person=?').run(to,path,from),
+    // Only off this board, for everyone on it. A conversation is in the trash while all of its emails are, so a new answer brings it back,
+    // and so does one that arrived before the person saw it: top is the newest email they had.
+    trash(path,me,args) {
+      const {thread,top,back} = z.strictObject({thread:z.string().max(1000),top:z.int().positive(),back:z.boolean().default(false)}).parse(args)
+      check(db.prepare('UPDATE mails SET trashed=? WHERE path=? AND thread=? AND id<=?').run(back ? null : me.person,path,thread,top).changes,'This email is no longer here')
+      moved++
+      announce(path)
+      return {thread}
+    },
+    renamed(path,from,to) {
+      for (const [table,column] of [['mail_accounts','person'],['mails','trashed']]) db.prepare(`UPDATE ${table} SET ${column}=? WHERE path=? AND ${column}=?`).run(to,path,from)
+    },
     has:(path,id) => Boolean(threadOf(path,id)),
-    summary:path => ({accounts:accounts.all(path).map(a => ({id:a.id,address:a.address,own:own(a),person:a.person,state:state.get(a.id) ?? 'Reading'})),
+    summary:path => ({accounts:accounts.all(path).map(a => ({id:a.id,address:a.address,own:own(a),person:a.person,state:state.get(a.id) ?? 'Reading'})),moved,
       last:db.prepare('SELECT COALESCE(MAX(id),0) AS n FROM mails WHERE path=?').get(path).n}),
     // For the task it is attached to, or a text that mentions it.
     cards:(path,list) => list.map(({id,whole}) => {

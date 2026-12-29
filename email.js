@@ -17,7 +17,9 @@ export function emailTab({post,board,main,esc,all,toast}) {
   const remember = () => { try { localStorage.setItem(key,JSON.stringify(Object.fromEntries(Object.entries(read).slice(-1500)))) } catch {} }
   // Only what people wrote, unless this browser was told otherwise.
   let real = (() => { try { return localStorage.getItem('mail-all')===null } catch { return true } })()
-  const asked = () => ({...(account && {account}),...(search && {search}),...(real && {real})})
+  const asked = () => ({...(account==='trash' ? {trash:true} : {...(account && {account}),...(real && {real})}),...(search && {search})})
+  // Deleting is for everyone on the board, and only here.
+  const bin = (gone,thread,cls='',word='') => `<button class="${cls}" data-do="talk-${gone?'restore':'trash'}" data-id="${esc(thread)}" ${gone?'title="Put it back"':'title="Delete it for everyone on this board. The mailbox keeps it"'} aria-label="${gone?'Put it back':'Delete the conversation'}">${icon(gone?'undo-2':'trash-2')}${word}</button>`
   const fresh = t => t.last > (read[t.thread] || read.since)
   const avatar = (who,cls='') => `<span class="avatar ${cls}" style="--hue:${hue(who.address)}" aria-hidden="true">${esc([...nameOf(who).replace(/^[^\p{L}\p{N}]+/u,'')][0]?.toUpperCase() || '?')}</span>`
 
@@ -33,16 +35,17 @@ export function emailTab({post,board,main,esc,all,toast}) {
     const {accounts}=board().mail, one=(id,title,inner,state='')=>`<button data-do="inbox" data-id="${id}" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${account===id}">${inner}${state && state!=='Reading'?'<i class="alarm"></i>':''}</button>`
     $('.rail').innerHTML=one(0,'All inboxes',`<span class="avatar plain">${icon('inbox')}</span>`)+(accounts.length?'<hr>':'')+
       all(accounts,a=>one(a.id,a.address+(a.state?' · '+a.state:''),avatar({name:a.address,address:a.address}),a.state))+
-      `<button data-do="inbox-add" title="Sign in to an inbox" aria-label="Sign in to an inbox"><span class="avatar plain">${icon('plus')}</span></button>`
+      `<button data-do="inbox-add" title="Sign in to an inbox" aria-label="Sign in to an inbox"><span class="avatar plain">${icon('plus')}</span></button>`+one('trash','Trash',`<span class="avatar plain">${icon('trash-2')}</span>`)
     const a=accounts.find(a=>a.id===account)
-    $('.chats .title').innerHTML=`<b>${a?esc(a.address):'All inboxes'}</b>${a?.state?`<small class="${a.state==='Reading'?'':'warn'}">${a.state==='Reading'?'Reading the inbox…':esc(a.state)}</small>`:''}
+    $('.chats .title').innerHTML=`<b>${a?esc(a.address):account==='trash'?'Trash':'All inboxes'}</b>${a?.state?`<small class="${a.state==='Reading'?'':'warn'}">${a.state==='Reading'?'Reading the inbox…':esc(a.state)}</small>`:''}
       ${a?.person===board().me.person?`<button class="link" data-do="inbox-remove" data-id="${a.id}">Sign out</button>`:''}`
+    $('.seek button').hidden=account==='trash'
   }
   function rows() {
-    $('.list').innerHTML=all(threads,t=>`<button class="talk ${fresh(t)?'fresh':''}" data-do="talk" data-id="${esc(t.thread)}" aria-current="${t.thread===open}">
+    $('.list').innerHTML=all(threads,t=>`<div class="parcel"><button class="talk ${fresh(t)?'fresh':''}" data-do="talk" data-id="${esc(t.thread)}" aria-current="${t.thread===open}">
       ${avatar(t.from)}<span><span class="spread"><b>${esc(t.people.join(', '))}</b><time>${short(t.last)}</time></span>
-      <span class="subject">${esc(t.subject)}${t.count>1?` <small>${t.count}</small>`:''}</span><small>${esc(t.text.replace(/ ?\[https?:[^\]\s]*\]?/g,'')) || '&nbsp;'}</small></span></button>`)+
-      (more?`<button class="link" data-do="talk-more">Show older ones</button>`:'')+(threads.length?'':`<p>${search?'Nothing found':board().mail.accounts.some(a=>a.state==='Reading')?'Reading the inbox…':'No emails'}${real?'. Turn off “Real” to see automatic ones too':''}</p>`)
+      <span class="subject">${esc(t.subject)}${t.count>1?` <small>${t.count}</small>`:''}</span><small>${t.by?'Deleted by '+esc(t.by):esc(t.text.replace(/ ?\[https?:[^\]\s]*\]?/g,'')) || '&nbsp;'}</small></span></button>${bin(t.by,t.thread,'bin')}</div>`)+
+      (more?`<button class="link" data-do="talk-more">Show older ones</button>`:'')+(threads.length?'':`<p>${account==='trash'?(search?'Nothing found':'The trash is empty'):(search?'Nothing found':board().mail.accounts.some(a=>a.state==='Reading')?'Reading the inbox…':'No emails')+(real?'. Turn off “Real” to see automatic ones too':'')}</p>`)
   }
   function conversation(keep) {
     const el=$('.chat'), at=$('.log')?.scrollTop, ours=new Set(board().mail.accounts.flatMap(a=>a.own))
@@ -52,7 +55,7 @@ export function emailTab({post,board,main,esc,all,toast}) {
     let before
     el.innerHTML=`<div class="chathead"><button class="link back" data-do="talk-close" aria-label="Back to the conversations">${icon('chevron-left')}</button>
       <div><h2>${esc(chat.subject)}</h2><small title="${esc(people.map(w=>w.address).join('\n'))}">${esc(people.slice(0,6).map(nameOf).join(', '))}${people.length>6?` and ${people.length-6} more`:''}</small></div>
-      <button data-do="mail-task" data-id="${chat.mails.at(-1).id}/all">${icon('list-plus')}Add to task</button></div>
+      <button data-do="mail-task" data-id="${chat.mails.at(-1).id}/all">${icon('list-plus')}Add to task</button>${bin(chat.trashed,chat.thread,chat.trashed?'':'sole',chat.trashed?'Restore':'')}</div>
       <div class="log">${all(chat.mails,m=>{
         const turnOf=before && day(before.at)===day(m.at), same=turnOf && before.from.address===m.from.address && m.at-before.at < 600000
         before=m
@@ -70,6 +73,12 @@ export function emailTab({post,board,main,esc,all,toast}) {
     const mine=++turn
     try {
       const got=await post('mail_threads',asked())
+      // Whoever had opened older ones too keeps them.
+      while (keep && got.more && got.threads.length<threads.length) {
+        const older=await post('mail_threads',{...asked(),before:got.threads.at(-1).last})
+        got.threads.push(...older.threads)
+        got.more=older.more
+      }
       if (mine!==turn || !$('#mail')) return
       threads=got.threads
       more=got.more
@@ -115,7 +124,7 @@ export function emailTab({post,board,main,esc,all,toast}) {
     page() {
       if (!board().mail.accounts.length) {
         open=chat=undefined
-        if (!$('.welcome')) main.innerHTML=`<div class="reading welcome"><h1>Email</h1><p>Read your team’s inboxes here as conversations, and put emails on tasks. Everyone on this board sees the inboxes you sign in to. Nobody can write or delete emails from here.</p>${signIn()}</div>`
+        if (!$('.welcome')) main.innerHTML=`<div class="reading welcome"><h1>Email</h1><p>Read your team’s inboxes here as conversations, and put emails on tasks. Everyone on this board sees the inboxes you sign in to. Nobody can write from here, and the mailbox itself never changes.</p>${signIn()}</div>`
         return
       }
       const first=!$('#mail')
@@ -127,9 +136,9 @@ export function emailTab({post,board,main,esc,all,toast}) {
         rows()
         conversation()
       }
-      if (account && !board().mail.accounts.some(a=>a.id===account)) account=0
+      if (account && account!=='trash' && !board().mail.accounts.some(a=>a.id===account)) account=0
       rail()
-      const now=JSON.stringify([board().mail.last,board().mail.accounts.length])
+      const now=JSON.stringify([board().mail.last,board().mail.moved,board().mail.accounts.length])
       if (first || now!==last) load(true)
       last=now
     },
@@ -137,12 +146,19 @@ export function emailTab({post,board,main,esc,all,toast}) {
     show:id=>talk({id},id),
     subject:id=>chat?.mails.some(m=>m.id===id) ? chat.subject : '',
     async click(cmd,key) {
-      if (cmd==='inbox') { account=Number(key); open=chat=undefined; rail(); conversation(); return load() }
+      if (cmd==='inbox') { account=key==='trash' ? key : Number(key); open=chat=undefined; rail(); conversation(); return load() }
       if (cmd==='inbox-real') {
         real=!real
         try { real ? localStorage.removeItem('mail-all') : localStorage.setItem('mail-all','yes') } catch {}
         $('.seek button').setAttribute('aria-pressed',real)
         return load()
+      }
+      if (cmd==='talk-trash' || cmd==='talk-restore') {
+        const back=cmd==='talk-restore', {top}=open===key ? chat : threads.find(t=>t.thread===key)
+        await post('mail_trash',{thread:key,top,back})
+        if (open===key) { open=chat=undefined; conversation() }
+        await load(true)
+        return toast(back ? 'Back in the inbox' : 'Moved to the trash. The mailbox keeps it')
       }
       if (cmd==='talk') return talk({thread:key})
       if (cmd==='talk-close') { open=chat=undefined; rows(); return conversation() }

@@ -120,7 +120,8 @@ node watch.mjs agents.json
 
 The **Email** tab shows your team's inboxes as conversations. Replies appear as messages in one chat, without the text they quote.
 
-- **It only reads.** Nobody can answer, delete or mark an email from the board, and the mailbox itself does not change.
+- **It only reads.** Nobody can answer from the board, and the mailbox itself never changes.
+- **Delete a conversation** with the trash button. It disappears for everyone on the board, and only there. The trash below the inboxes keeps it, so anyone who reads emails here can put it back. A new answer brings it back by itself. Tasks keep the emails they have.
 - **Everyone on the board sees every inbox** that somebody signs in there. If guests should not, add `"mailReaders": ["mira@example.org"]` to the configuration, with the addresses or Tailscale logins of those who may. Everyone else then has no Email tab and does not see emails on tasks either. Other boards never see any.
 - Agents do not see inboxes. They only get the emails a person puts on a task they can read.
 - Put a single email or a whole conversation on a task with **Add to task**, or make a new task from it. Mention one in a comment with its reference, like `mail#12`.

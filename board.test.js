@@ -1491,6 +1491,36 @@ test('Inboxes are read only, belong to one board, and their passwords are safe',
   assert.doesNotMatch(readFileSync('mail.js','utf8')+readFileSync('mail-worker.js','utf8'),/smtp|createTransport|messageFlags|messageDelete|messageMove|messageCopy|\.append\(|sendMail|readOnly:false/i)
 })
 
+test('A deleted conversation waits in the trash, comes back with a new answer, and the mailbox does not change',async t=>{
+  const db=new DatabaseSync(':memory:'), now=Date.now(), hour=3600000, me={person:'Mira'}, ann='Ann <ann@o.example>', us='Us <us@v.example>'
+  const inbox=[{uid:1,id:'1',from:ann,to:us,subject:'Export',text:'It stops',at:now-5*hour},{uid:2,id:'2',from:ann,to:us,subject:'Re: Export',refs:['1'],text:'Still',at:now-4*hour},{uid:3,id:'3',from:'Bob <bob@o.example>',to:us,subject:'Lunch',text:'Today?',at:now-3*hour}]
+  const box=mailbox(db,{open:letters({INBOX:inbox}),every:0}), list=(args={},path='a')=>box.reads.mail_threads(path,args).threads, subjects=args=>list(args).map(t=>t.subject)
+  t.after(()=>box.close())
+  await box.add('a',me,{address:'us@v.example',password:'secret',host:'imap.v.example'}); await box.start()
+  const before=JSON.stringify(inbox), {thread,top}=list()[1], {moved}=box.summary('a'), id=box.reads.mail_thread('a',{thread}).mails[0].id
+  // Whoever has not seen the newest email yet does not delete it.
+  box.trash('a',me,{thread,top:top-1})
+  assert.deepEqual(subjects(),['Lunch','Export'])
+  assert.throws(()=>box.trash('b',me,{thread,top}),/no longer here/)
+  box.trash('a',me,{thread,top})
+  assert.deepEqual([subjects(),subjects({search:'still'}),subjects({real:true}),subjects({trash:true})],[['Lunch'],[],['Lunch'],['Export']])
+  assert.equal(list({trash:true})[0].by,'Mira')
+  // Everyone's page hears of it. A task or a comment that needs it still has it.
+  assert.notEqual(box.summary('a').moved,moved)
+  assert.equal(box.reads.mail_thread('a',{id}).trashed,true)
+  assert.equal(box.letters('a',[{id,whole:true}]).length,2)
+  // It stays there when it is read again, also from a second inbox.
+  await box.add('a',me,{address:'two@v.example',password:'secret',host:'imap.v.example'}); await box.start()
+  assert.deepEqual([subjects(),subjects({trash:true})],[['Lunch'],['Export']])
+  box.trash('a',me,{thread,top:list({trash:true})[0].top,back:true})
+  assert.deepEqual([subjects(),subjects({trash:true})],[['Lunch','Export'],[]])
+  assert.equal(JSON.stringify(inbox),before)
+  box.trash('a',me,{thread,top:list()[1].top})
+  inbox.push({uid:4,id:'4',from:ann,to:us,subject:'Re: Export',refs:['1','2'],text:'Anyone there?',at:now-hour}); await box.start()
+  assert.deepEqual(list().map(t=>[t.subject,t.count]),[['Export',3],['Lunch',1]])
+  assert.deepEqual(subjects({trash:true}),[])
+})
+
 test('Agents only get the emails a person put on a task, and none leaves the board',async t=>{
   const now=Date.now(), server=serve({mail:{every:40,open:letters({INBOX:[{uid:1,id:'1',from:'Ann <ann@o.example>',to:'us@v.example',subject:'Giraffe order',text:'Giraffe text',at:now-9000}]})}}).listen(0,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve))
@@ -1506,7 +1536,11 @@ test('Agents only get the emails a person put on a task, and none leaves the boa
   // Nobody without a sign-in, and no agent, gets at the inbox.
   assert.equal(await act('mail_threads',{},'Nobody'),'')
   assert.equal((await fetch(url+'mail-'+mail)).status,401)
-  for (const name of ['mail_threads','mail_thread','mail_add','attach']) assert.match(await agent(name,{thread,id:3,mail}),/"isError":true/)
+  for (const name of ['mail_threads','mail_thread','mail_add','mail_trash','attach']) assert.match(await agent(name,{thread,id:3,mail}),/"isError":true/)
+  // Every person who reads emails here may delete a conversation, and bring it back.
+  await act('mail_trash',{thread,top:mail},'Leon')
+  assert.equal((await act('mail_threads')).threads.length,0)
+  await act('mail_trash',{thread,top:mail,back:true})
   await act('note',{id:3,text:'See mail#'+mail})
   assert.doesNotMatch(await agent('board')+await agent('context',{id:3})+await agent('inbox'),/Giraffe/)
   assert.equal((await act('board')).mail.named[mail].subject,'Giraffe order')
@@ -1551,7 +1585,7 @@ test('A guest of the board gets no email in any way, and neither do their agents
   assert.equal(guest.mail.hidden,true)
   assert.equal(guest.items.length,1)
   assert.doesNotMatch(JSON.stringify(guest),/giraffe|us@v\.example/i)
-  for (const [name,args] of [['mail_threads',{}],['mail_thread',{thread}],['mail_thread',{id:mail}],['mail_add',{address:'l@v.example',password:'secret',host:'imap.v.example'}],['mail_remove',{id:1}],['attach',{id,mail}],['detach',{id,mail}]])
+  for (const [name,args] of [['mail_threads',{}],['mail_trash',{thread,top:mail}],['mail_thread',{thread}],['mail_thread',{id:mail}],['mail_add',{address:'l@v.example',password:'secret',host:'imap.v.example'}],['mail_remove',{id:1}],['attach',{id,mail}],['detach',{id,mail}]])
     assert.equal(await act('l',name,args),'You cannot read emails on this board',name)
   for (const route of ['mail-'+mail,'mail-'+mail+'-0']) assert.equal((await send('l',route)).text,'You cannot read emails on this board')
   assert.doesNotMatch((await send('l','docs/')).text,/#Email/)

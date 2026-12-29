@@ -472,7 +472,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
       if (typeof payload.name === 'string' && payload.name.startsWith('mail_')) {
         const me = reader()
         const answer = Object.hasOwn(post.reads,payload.name) ? post.reads[payload.name](path,payload.args ?? {}) : payload.name === 'mail_add' ? await post.add(path,me,payload.args) :
-          payload.name === 'mail_remove' ? post.remove(path,me,payload.args) : check(false)
+          payload.name === 'mail_remove' ? post.remove(path,me,payload.args) : payload.name === 'mail_trash' ? post.trash(path,me,payload.args) : check(false)
         const said = {mail_add:'signed in to an inbox',mail_remove:'signed out of an inbox'}[payload.name]
         if (said) transact(path,p => record(p,me,said))
         return reply(req,res,'application/json',JSON.stringify(answer))
