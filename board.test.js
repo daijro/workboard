@@ -143,6 +143,17 @@ test('Chats that share a token do not read each other\'s news',()=>{
   assert.doesNotMatch(JSON.stringify(run(p,no,'inbox',{})),/zebra|Public topic/)
 })
 
+test('The Cloudflare service token is there for every person on the board, and for no agent',()=>{
+  const p=example(), token={id:'0123abcd.access',secret:'giraffe-0123456789-0123456789',until:'2030-01-31'}, leon={person:'Leon',agent:'Web',thread:'web:Leon'}
+  assert.equal(view(p,mira).agentAccess,undefined)
+  for (const wrong of [{},{...token,secret:'short'},{...token,id:'a b'},{...token,until:'soon'},{...token,secret:'x\nBOARD_TOKEN=y0123456789012345'},{...token,more:1}]) assert.throws(()=>human(p,mira,'agent_access',wrong),/exactly as Cloudflare/)
+  human(p,mira,'agent_access',token)
+  assert.deepEqual([view(p,mira).agentAccess,view(p,leon).agentAccess],[token,token])
+  assert.throws(()=>run(p,scout,'agent_access',token))
+  for (const me of [scout,atlas,inChat(scout,true)]) assert.doesNotMatch(JSON.stringify([view(p,me),withNews(p,me,{}),run(p,me,'docs',{}),run(p,me,'inbox',{})]),/giraffe/)
+  assert.doesNotMatch(JSON.stringify(p.activity),/giraffe/)
+})
+
 test('Parent privacy and partial checklists do not disclose hidden changes', () => {
   const p = example()
   const {id} = run(p,scout,'create_task',{...work,parent:1,confidential:true})

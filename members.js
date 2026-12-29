@@ -73,6 +73,14 @@ export function human(p,me,name,args,mail) {
     record(p,me,'connected '+parsed.data)
     return {token}
   }
+  // Lets agents without the VPN through Cloudflare, to the address for agents only. The same for everyone, so all people here can read it in the guide.
+  if (name === 'agent_access') {
+    const parsed = z.strictObject({id:z.string().trim().regex(/^[\w.-]{8,100}$/),secret:z.string().trim().regex(/^[\w-]{20,200}$/),until:z.iso.date()}).safeParse(args)
+    check(parsed.success,'Copy both values exactly as Cloudflare shows them')
+    p.agentAccess = parsed.data
+    record(p,me,'changed the Cloudflare service token')
+    return {}
+  }
   if (name === 'register') {
     const parsed = z.strictObject({agent:label,thread:label.optional(),confidential:z.boolean()}).safeParse(args)
     check(typeof args.confidential === 'boolean','Say whether this agent may see confidential work')

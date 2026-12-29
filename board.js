@@ -348,7 +348,7 @@ export function view(p,me) {
   // Only the site draws pictures. Agents get the names.
   const faces = byHand(me) ? (p.faces || []).filter(f => items.some(i => [i.owner,i.askedBy,...(i.workers || [])].some(a => a?.person === f.person && a.agent === f.agent))) : undefined
   const links = (p.links || []).map(({name,person,logo,url,items}) => ({name,person,url,items,...(byHand(me) && logo && {logo:logo.data})}))
-  return { seesConfidential:cleared(p,me), links, faces, agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
+  return { seesConfidential:cleared(p,me), ...(byHand(me) && p.agentAccess && {agentAccess:p.agentAccess}), links, faces, agents, drafts, docs, name:p.name, repos:p.repos, people:p.people, me, items, restricted, activity, notices,
     workload:workload(p,items), suggestions }
 }
 

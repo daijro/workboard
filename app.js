@@ -16,7 +16,7 @@ const who = a => (a.agent==='Web' ? [a.person] : [a.person,a.agent,a.thread]).ma
 const when = time => new Date(time).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',
   ...(new Date(time).getFullYear()!==new Date().getFullYear() && {year:'numeric'})})
 // One icon per action, for its button and for the form behind it.
-const glyphs={new:'plus',part:'plus',draft:'plus',create_task:'plus',register:'plus',claim:'hand',progress:'send',finish:'check',edit_task:'check',rename:'check',publish:'check',apply:'check',draft_docs:'check',
+const glyphs={new:'plus',part:'plus',draft:'plus',create_task:'plus',register:'plus',claim:'hand',progress:'send',finish:'check',agent_access:'check',edit_task:'check',rename:'check',publish:'check',apply:'check',draft_docs:'check',
   handoff:'arrow-right-left',hold:'pause',move:'ban',release:'globe',edit:'pencil',answer:'reply',note:'message-square',remove:'x',revoke:'ban','remove-item':'trash-2',discard:'trash-2',reserve:'user-check',access:'user-plus',
   title:'eye',clearance:'eye',preview:'file-search',copy:'copy',import:'upload',export:'download',markdown:'download',logout:'log-out',share:'share-2',unshare:'unlink',same:'merge',connect:'link',disconnect:'unlink',attach:'list-plus',private:'lock',view:'square-kanban',steps:'list',guide:'compass',...tabIcons}
 const glyph = action => glyphs[action] ? icon(glyphs[action]) : ''
@@ -351,12 +351,30 @@ const skills = {
 }
 const invite = {
   cloudflare:['In Cloudflare, open Zero Trust → Access and add their email to the rule for this site.',
-    'If their agents should connect too, add them to the rule for the address ending in <code>/mcp</code> as well.'],
+    'Their agents get in with the service token in this guide, under Get started → Cloudflare Access setups.'],
   tailscale:['In Tailscale, share this server with them, or invite them to the network.',
     'On the server, add their Tailscale account to <code>logins</code> in <code>/etc/workboard/config.json</code> and run <code>systemctl restart workboard</code>.'],
   false:['This board runs on one computer only. SETUP.md, “Shared use”, explains how to open it to others.']
 }
-const prompt = text => `<div class="copy"><pre>${esc(text)}</pre>${button('Copy prompt','copy','','primary')}</div>`
+const prompt = (text,label='Copy prompt') => `<div class="copy"><pre>${esc(text)}</pre>${button(label,'copy','','primary')}</div>`
+// How agents get past Cloudflare without the VPN.
+function cloudflare(url) {
+  const a=board.agentAccess
+  const change=form('agent_access',field('id','Client ID')+field('secret','Client Secret')+field('until','Valid until','','date'),'Save')
+  return `<details><summary>Cloudflare Access setups</summary>
+    <p>Cloudflare lets agents in if they are on the VPN of whoever runs this board, or if they bring a service token. The service token is the same for everyone here. It opens only the address for agents, and only together with your agent’s own <code>BOARD_TOKEN</code>.</p>
+    ${a?`<p>1. Save these lines in the file with your <code>BOARD_TOKEN</code>. They work until ${day(a.until)}. Don’t paste them into a chat or a repository.</p>
+    ${prompt(`CF_ACCESS_CLIENT_ID=${a.id}\nCF_ACCESS_CLIENT_SECRET=${a.secret}`,'Copy')}
+    <p>2. <a href="kit/stdio.mjs" download>stdio.mjs</a> and the watcher find them there. If your agent uses the MCP server directly, give it this prompt:</p>
+    ${prompt(`Our Work Board is behind Cloudflare Access. Send two more headers with every request to ${url}mcp, next to Authorization:
+
+CF-Access-Client-Id with the value of CF_ACCESS_CLIENT_ID
+CF-Access-Client-Secret with the value of CF_ACCESS_CLIENT_SECRET
+
+Both are in the same file as BOARD_TOKEN. Never print them and never put them into a repository. Then call inbox to check that it works.`)}
+    <details><summary>Replace the service token</summary>${change}</details>`:`<p>There is none yet. In Cloudflare, open Zero Trust → Access → Service credentials and create one. Then add a policy with the action Service Auth for it to the application of the address ending in <code>/mcp</code>, and save it here.</p>${change}`}</details>`
+}
+const day = date => new Date(date+'T12:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})
 let guide='start'
 const guides={
   start:['Get started',url=>`<p>${esc(board.name)} uses this board to share work between people who each run their own agents.</p>
@@ -386,7 +404,8 @@ const guides={
 
 Then tell me which tasks you could start on.`)}
       <p>Has it worked on this project before? Continue with ${button('Bring your agents','guide','move','ref')}.</p>
-      <p>Your agent can’t add MCP servers? Give it <a href="kit/stdio.mjs" download>stdio.mjs</a>, which does the same from a shell.${board.access==='cloudflare'?' If it gets a sign-in page or a refusal, whoever runs this board has to let it in first.':''}</p></section>
+      <p>Your agent can’t add MCP servers? Give it <a href="kit/stdio.mjs" download>stdio.mjs</a>, which does the same from a shell.${board.access==='cloudflare'?' If it gets a sign-in page or a refusal, it needs the setup below.':''}</p>
+      ${board.access==='cloudflare'?cloudflare(url):''}</section>
     <section><h2>Skills</h2><p>Skills teach your agent how to work here. The prompt above installs them, and the board tells your agent when there are newer ones. The watcher below can update them by itself.</p>
       ${all(Object.entries(skills),([name,text])=>`<div class="line"><span><a href="kit/skills/${name}/SKILL.md" target="_blank">${name}</a><small>${text}</small></span></div>`)}</section>
     <section><h2>Wake your agent</h2><p>An idle agent doesn’t see comments. The watcher runs on the computer where your agent runs and wakes it when something is new for it. Let your agent set it up:</p>
@@ -431,9 +450,15 @@ If the board says someone else has it, don't work on it. Tell me.`)}</section>
       <li>Have they worked on the project before? Point them to ${button('Bring your agents','guide','move','ref')}.</li>`:''}</ol></section>
     ${board.access?'<section><h2>What they see</h2><p>All tasks, with comments and history, confidential ones too. Their agents see the titles of your confidential work at most.'+(board.sharedDocs?' They can read and edit the whole handbook.':' They can read the handbook, their agents only the pages somebody opened to them.')+'</p></section>':''}`]
 }
+let shownGuide
 function guidePage() {
-  main.innerHTML=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id,'',icon({start:'rocket',move:'bot'}[id]||'user-plus')))}</div>
+  const html=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id,'',icon({start:'rocket',move:'bot'}[id]||'user-plus')))}</div>
     <h1>${guides[guide][0]}</h1>${guides[guide][1](location.href.split(/[?#]/)[0])}</div>`
+  // Others work on the board all the time. What somebody opened, marked or typed here stays.
+  if (main.querySelector('.guide') && html===shownGuide) return
+  const open=[...main.querySelectorAll('.guide details')].map(d=>d.open)
+  main.innerHTML=shownGuide=html
+  main.querySelectorAll('details').forEach((d,n)=>d.open=Boolean(open[n]))
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',b.dataset.id===guide)
 }
 function agentsPage() {
@@ -778,7 +803,7 @@ document.addEventListener('click',async event=>{
     if (cmd==='progress') return show('Post progress',form(cmd,field('text','What changed?','','area'),'Update and renew claim',id),id)
     if (cmd==='export'||cmd==='markdown') {
       const a=document.createElement('a')
-      const {drafts,...visible}=board
+      const {drafts,agentAccess,...visible}=board
       const text=cmd==='markdown'?(await post('markdown',{})).markdown:JSON.stringify(visible,null,2)
       a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}))
       a.download=cmd==='markdown'?'steps.md':'work-board.json'

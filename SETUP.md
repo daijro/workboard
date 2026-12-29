@@ -310,7 +310,7 @@ People are recognised by Cloudflare Access or by Tailscale. Nobody needs a passw
 2. Set `brand`, `origin` (https), `issuer` (your team's Access address), `home` and `projects`. Give each project its Access `audience`, and never share one between organisations.
 3. Run `npm start` behind a proxy. Never expose Vite.
 4. Put Access in front of the whole hostname, before the hostname exists. Leave no path open.
-5. Give the `mcp` address its own Access application and put its audience into the project as `agentAudience`. Agents can then get in by VPN or service token, without counting as a person on the site.
+5. Give the `mcp` address its own Access application and put its audience into the project as `agentAudience`. Agents can then get in by VPN or service token, without counting as a person on the site. For people without the VPN, create one service token, allow it there with a Service Auth policy, and save it in the guide under **Cloudflare Access setups**. Everyone who signs in can copy it from there. It is stored in the database, and so in its backups.
 6. Keep the original Origin header and turn off buffering for `events`.
 
 The board checks the Access pass on every request itself, MCP included. Without a valid one it answers nothing.
