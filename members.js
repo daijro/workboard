@@ -42,7 +42,7 @@ export function rename(p,me,name) {
   check(!p.people.some(n => n !== me.person && n.toLowerCase() === person.toLowerCase()),'That name is taken')
   const swap = n => n === me.person ? person : n
   Object.assign(p,JSON.parse(JSON.stringify(p),(key,value) =>
-    ['person','heldBy','decisionFor'].includes(key) ? swap(value) :
+    ['person','heldBy','decisionFor','to'].includes(key) ? swap(value) :
     ['people','assignees'].includes(key) && Array.isArray(value) ? value.map(swap) :
     key === 'thread' && value === 'web:'+me.person ? 'web:'+person : value))
   if (person !== me.person) record(p,web(person),'renamed',null,{text:me.person+' is now '+person})

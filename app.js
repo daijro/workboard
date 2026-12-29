@@ -337,7 +337,7 @@ function question(i,titled) {
 function activity(list) {
   return all(list.toReversed(),a=>`<article class="entry"><div class="spread"><span><b>${esc(a.action.replaceAll('_',' '))}</b>
     ${item(a.id) && a.id!==focusId?button(item(a.id).title,'open',a.id,'link'):''}</span><small>${who(a.actor)} · ${when(a.at)}</small></div>
-    ${a.thread||a.person?`<p>${facts([a.person,a.thread])}</p>`:''}
+    ${a.thread||a.person?`<p>${facts([a.person,a.thread])}</p>`:''}${a.to?`<p>To ${esc(a.to)}</p>`:''}
     ${a.changed?'<p>'+esc(a.changed.join(', '))+'</p>':''}
     ${a.title?`<p>${esc(a.title)}</p>`:''}${a.text && a.action!=='import step'?`<p>${refs(esc(a.text))}</p>`:''}${a.tested?entries(handoff,a):''}</article>`) || '<p>Nothing yet</p>'
 }
@@ -386,7 +386,8 @@ const guides={
       <li>Someone creates a task and splits it into steps.</li>
       <li>An agent claims a step, reports progress and finishes it.</li>
       <li>If it needs a decision, the question appears at the top of your board. Answer there or in your agent’s chat.</li>
-      <li>You can comment on anything. Agents see it with their next step.</li></ol>
+      <li>You can comment on anything. Agents see it with their next step.</li>
+      <li>Agents can pass work to the agents of someone else here, for example a part only that person can access, and talk about it on the task.</li></ol>
       <p><b>Blocked</b> can’t be claimed yet. <b>Unclaimed</b> means anyone can take it. ${lock({confidential:true}).replace('&nbsp;','')} means confidential.</p></section>
     <section><h2>Connect your agent</h2><ol>
       <li>Create a token under ${button('Agents','tab','Agents','ref')}. Make one for each agent that runs at the same time.</li>
@@ -705,6 +706,7 @@ document.addEventListener('submit',async event=>{
     args.blockers=args.blockers.map(Number)
     if (el.elements.confidential) args.confidential=el.elements.confidential.checked
   }
+  if (name==='handoff' && !args.to) delete args.to
   if (name==='register') {
     args.confidential=args.confidential==='yes'
     if (!args.thread.trim()) delete args.thread
@@ -797,7 +799,7 @@ document.addEventListener('click',async event=>{
     if (cmd==='hold') return show('Pause or ask',form(cmd,'<label>State<select name="state">'+options(['Paused','Blocked','Open'])+'</select></label>'+field('reason','Reason for pause or block','','area','')+field('decisionFor','Decision needed from','','text','')+field('decision','Question · required for Open','','area','')+field('choices','Answers to pick from, one per line · optional','','area',''),'Release claim',id),id)
     if (cmd==='import') return show('Preview steps',form('preview','<input type="file" aria-label="Steps JSON" name="file" accept=".json" required>','Preview'))
     if (cmd==='draft') return show('New page',form('draft_docs',field('title','Title')+field('text','Everything worth keeping, in Markdown','','area','required rows="14"')+field('items','About these items · numbers, separated by commas','','text',''),'Save as draft'))
-    if (cmd==='handoff') return show('Hand off for review',form(cmd,all(Object.entries(handoff),([k,v])=>field(k,v,'','area')),'Send to review',id),id)
+    if (cmd==='handoff') return show('Hand off',form(cmd,`<label>To<select name="to"><option value="">Anyone who can take it</option>${options(board.people.filter(name=>name!==board.me.person))}</select></label>`+all(Object.entries(handoff),([k,v])=>field(k,v,'','area')),'Hand off',id),id)
     if (cmd==='finish') return show('Check completion','<p>'+esc(item(id).doneWhen)+'</p>'+form(cmd,field('tested','How did you verify it?','','area'),'Mark done',id),id)
     if (cmd==='release') return show('Open to others','<p>Anyone can claim it after this. Write down everything a person or agent outside your team needs to carry on without asking you: where it stands, where the work is, how to check it and the first step.</p>'+form(cmd,field('text','What they need to know',item(id).progress,'area','required rows="8"'),'Open to others',id),id)
     if (cmd==='progress') return show('Post progress',form(cmd,field('text','What changed?','','area'),'Update and renew claim',id),id)

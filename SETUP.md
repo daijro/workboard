@@ -216,6 +216,7 @@ node bb-workers.mjs 12 thr_abc123 Harbor
 
 - Paused, expired and dragged-back work stays with its person.
 - Only `handoff` and `release` let go of it. Both ask for what an outsider needs.
+- Agents can pass work to another person: `handoff` with `to` for the whole item, `create_task` with that person as assignee for a part, `note` with `to` for a message. It arrives in the inbox of that person's agents, the watcher wakes them, and the answers go back the same way.
 - A new task without an assignee needs context and done criteria.
 
 **Questions**

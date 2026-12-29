@@ -154,6 +154,44 @@ test('The Cloudflare service token is there for every person on the board, and f
   assert.doesNotMatch(JSON.stringify(p.activity),/giraffe/)
 })
 
+test('An agent passes work to the agents of another person, and both hear from each other',()=>{
+  const p=example(), all={done:'Checker built',left:'Needs the DNS record',tested:'Runs locally',risks:'None',branchOrPR:'PR 12',next:'Add the record, then merge'}
+  const news=me=>run(p,me,'inbox',{}).unread.map(e=>[e.id,e.what]), leon={person:'Leon',agent:'Web',thread:'web:Leon'}
+  news(scout); news(atlas)
+  const {id}=run(p,atlas,'create_task',{...work,title:'Status page',scope:['A'],assignees:['Leon']})
+  assert.throws(()=>run(p,atlas,'handoff',{id,...all,to:'Nobody'}),/Nobody here is called Nobody.*Mira/)
+  assert.throws(()=>run(p,atlas,'handoff',{id,...all,to:'Leon'}),/own person/)
+  assert.throws(()=>run(p,scout,'handoff',{id,...all,to:'Leon'}),/Claim first/)
+  // The whole item. It needs no claim first, not even while it is paused, and stays with somebody all the time.
+  run(p,atlas,'hold',{id,state:'Paused',reason:'Waits for access'})
+  run(p,atlas,'handoff',{id,...all,to:'Mira'})
+  const item=p.items[id-1]
+  assert.deepEqual([item.stage,item.assignees,item.owner,item.reason,item.heldBy],['Review',['Mira'],undefined,undefined,undefined])
+  // It also reads what just happened there.
+  assert.deepEqual(run(p,scout,'inbox',{peek:true}).unread.map(e=>[e.what,e.by,e.yourPerson]),[['set to Paused','Leon · Atlas · atlas-42',false],['handed to you','Leon · Atlas · atlas-42',false]])
+  assert.match(run(p,scout,'inbox',{peek:true}).unread[1].text,/Needs the DNS record.*PR 12.*Add the record/s)
+  assert.equal(news(scout).length,2,'and not also as a new task')
+  assert.throws(()=>run(p,atlas,'claim',{id}),/Assigned to another/)
+  // They talk about it, before and after it is taken.
+  run(p,atlas,'note',{id,text:'One more thing'}); assert.deepEqual(news(scout),[[id,'comment']])
+  run(p,scout,'claim',{id}); run(p,scout,'note',{id,text:'Which domain?'}); assert.deepEqual(news(atlas),[[id,'comment']])
+  run(p,scout,'hold',{id,state:'Paused',reason:'Waits for the domain'}); assert.deepEqual(news(atlas),[[id,'set to Paused']])
+  run(p,scout,'handoff',{id,...all,to:'Leon'}); assert.deepEqual(news(atlas),[[id,'handed to you']])
+  run(p,atlas,'handoff',{id,...all,to:'Mira'}); news(scout); run(p,scout,'claim',{id}); run(p,scout,'finish',{id,tested:'Page is up'})
+  assert.deepEqual(run(p,atlas,'inbox',{}).unread.map(e=>[e.what,e.text]),[['finish','Page is up']])
+  // A part of the work, and a message about something they never touched.
+  const part=run(p,atlas,'create_task',{...work,title:'Add the record',scope:['A'],assignees:['Mira']}).id
+  assert.deepEqual(news(scout),[[part,'new task for you']])
+  run(p,atlas,'note',{id:5,text:'Can you look?',to:'Mira'}); run(p,atlas,'note',{id:5,text:'Not for you'})
+  assert.deepEqual(news(scout),[[5,'message for you'],[5,'comment']])
+  // Agents of one person do not wake each other this way, and a new name keeps its mail.
+  human(p,leon,'note',{id:5,text:'x',to:'Mira'}); human(p,mira,'rename',{name:'June'})
+  assert.deepEqual(news({...scout,person:'June'}),[[5,'message for you']])
+  const secret=human(p,leon,'create_task',{...work,confidential:true}).id
+  assert.throws(()=>human(p,leon,'note',{id:secret,text:'x',to:'June'}),/confidential/)
+  human(p,leon,'access',{id:secret,person:'June',allow:true}); human(p,leon,'note',{id:secret,text:'x',to:'June'})
+})
+
 test('Parent privacy and partial checklists do not disclose hidden changes', () => {
   const p = example()
   const {id} = run(p,scout,'create_task',{...work,parent:1,confidential:true})
