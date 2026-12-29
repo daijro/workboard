@@ -1637,6 +1637,20 @@ test('An answer from a colleague\'s own address joins its conversation, and noth
   assert.deepEqual(list(again,{real:true}).sort(),some)
 })
 
+test('A mail service that says an email does not exist is not taken for one that is down',async t=>{
+  let down
+  const says={search_mail:()=>({structuredContent:{mails:[{id:3}]}}),read_mail:({id})=>down ? {isError:true,content:[{type:'text',text:'Unexpected close'}]} : id===2 ? {isError:true,content:[{type:'text',text:'There is no mail 2.'}]} :
+    {content:[{type:'text',text:JSON.stringify({received:new Date().toISOString(),from:['ann@o.example'],to:['support@v.example'],subject:'Order '+id,text:'Hi'})}]}}
+  t.mock.method(globalThis,'fetch',async(url,{body})=>{ const {params}=JSON.parse(body); return new Response('data: '+JSON.stringify({jsonrpc:'2.0',id:1,result:says[params.name](params.arguments)})) })
+  const box=mailbox(new DatabaseSync(':memory:'),{every:0}), state=()=>[box.reads.mail_threads('a',{}).threads.length,box.summary('a').accounts[0].state]
+  t.after(()=>box.close())
+  await box.add('a',{person:'Mira'},{address:'mail@v.example',password:'token',host:'https://mail.v.example/mcp',user:'support@v.example'})
+  down=true; await box.start()
+  assert.deepEqual(state(),[0,'The mail server does not answer'])
+  down=false; await box.start()
+  assert.deepEqual(state(),[2,''])
+})
+
 test('The Real filter leaves out newsletters, receipts and automatic notices, by whole words',()=>{
   const from=(address,name='')=>({name,address})
   for (const [who,...texts] of [[from('ann@o.example','Ann'),'Order','Can we talk?'],[from('ann@dropbox.com'),'Hi','From a domain that only ends like another'],[from('ann@o.example'),'A new idea','Log in and confirm it. Your device is new']])

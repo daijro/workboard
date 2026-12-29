@@ -90,7 +90,7 @@ async function ask({host,password},name,args) {
   if (!result) throw Error('no answer')
   if (result.isError) {
     // An id in between may be gone. Any other error passes, and the same email is asked for again.
-    if (/\bno (such )?(e-?mail|message)\b|not found|does not exist/i.test(result.content?.[0]?.text)) return
+    if (/\bno (such )?((e-?)?mail|message)\b|not found|does not exist/i.test(result.content?.[0]?.text)) return
     throw Error('no answer')
   }
   return result.structuredContent ?? JSON.parse(result.content[0].text)
