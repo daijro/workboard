@@ -64,7 +64,7 @@ import { run, view, access, expire, withNews } from './board.js'
 import { example, demoAgents } from './demo.js'
 import { png } from './bb-workers.mjs'
 import { exchange } from './share.js'
-import { mailbox, split } from './mail.js'
+import { mailbox, real, split } from './mail.js'
 import { linkFor } from './members.js'
 
 const [scout,atlas] = demoAgents
@@ -1594,6 +1594,56 @@ test('From a shared mail service only the emails of the chosen addresses reach t
   assert.deepEqual(asked,['search_mail','read_mail'])
   assert.equal(list()[0].count,3)
   assert.deepEqual(box.summary('a').accounts[0].own,['support@v.example','hello@v.example'])
+})
+
+test('An answer from a colleague\'s own address joins its conversation, and nothing else of theirs does',async t=>{
+  const mail=(id,from,to,subject,cc=[])=>[id,{id,received:new Date(Date.now()-(20-id)*3600000).toISOString(),from:[from],to:[to],cc,subject,attachments:[],text:'Text '+id}]
+  // Newest first, so every answer is read before the conversation it belongs to.
+  const mails=new Map([mail(1,'Ann <ann@o.example>','support@v.example','Big order'),mail(2,'Leon <leon@v.example>','ann@o.example','Re: Big order'),mail(3,'ann@o.example','leon@v.example','RE: Big order'),
+    mail(4,'Leon <leon@v.example>','ann@o.example','AW: Big order',['support@v.example']),
+    // The same person about something else, the same subject with others, no answer at all, without a subject, and from a private address.
+    mail(5,'Leon <leon@v.example>','ann@o.example','Re: Lunch'),mail(6,'Leon <leon@v.example>','doc@d.example','Re: Big order'),mail(7,'Leon <leon@v.example>','ann@o.example','Big order'),
+    mail(8,'ann@o.example','support@v.example',''),mail(9,'Leon <leon@v.example>','ann@o.example','Re: '),mail(10,'leon@private.example','ann@o.example','Re: Big order'),
+    // A test between colleagues does not open the door to everything with its subject.
+    mail(11,'Leon <leon@v.example>','support@v.example','Test'),mail(12,'Leon <leon@v.example>','mia@v.example','Re: Test')])
+  let asked=0, down
+  const db=new DatabaseSync(':memory:'), call=async(source,name,args)=>name==='read_mail' ? down===true || down===args.id ? assert.fail('Unexpected close') : (asked++,mails.get(args.id)) : {mails:[{id:Math.max(...mails.keys())}]}
+  const box=mailbox(db,{call,every:0}), stored=()=>db.prepare('SELECT folder,uid,thread FROM mails ORDER BY uid').all()
+  t.after(()=>box.close())
+  await box.add('a',{person:'Mira'},{address:'mail@v.example',password:'token',host:'https://mail.v.example/mcp',user:'support@v.example'}); await box.start()
+  assert.deepEqual(stored().map(m=>m.uid),[1,2,3,4,8,11])
+  assert.equal(new Set(stored().slice(0,4).map(m=>m.thread)).size,1)
+  // Later answers come in at once, and nothing is read twice again.
+  asked=0; mails.set(...mail(13,'Leon <leon@v.example>','ann@o.example','Re: Big order')); await box.start(); await box.start()
+  assert.equal(asked,1)
+  // An email that cannot be read just now is not lost, and one that never can does not hold up the others.
+  down=true; mails.set(...mail(16,'Eve <eve@o.example>','support@v.example','Late')); await box.start(); await box.start()
+  assert.deepEqual([stored().at(-1).uid,box.summary('a').accounts[0].state],[13,'The mail server does not answer'])
+  down=false; await box.start()
+  assert.deepEqual([stored().at(-1).uid,box.summary('a').accounts[0].state],[16,''])
+  down=17; mails.set(...mail(17,'Eve <eve@o.example>','support@v.example','Broken')); mails.set(...mail(18,'Eve <eve@o.example>','support@v.example','Late')); for (let n=0;n<10;n++) await box.start()
+  assert.deepEqual(stored().slice(-2).map(m=>m.uid),[16,18])
+  for (const id of [16,17,18]) { mails.delete(id); db.prepare('DELETE FROM mails WHERE uid=?').run(id) }
+  assert.equal(stored().at(-1).thread,stored()[0].thread)
+  // The Real filter keeps a conversation with one real email in it. Emails stored before there was a filter are sorted at the start.
+  mails.set(...mail(19,'Shop <noreply@shop.example>','support@v.example','Receipt')); mails.set(...mail(20,'Ann, Invoice <ann@o.example>','support@v.example','Re: Big order')); await box.start()
+  const list=(box,args)=>box.reads.mail_threads('a',args).threads.map(t=>t.subject), some=['Big order','No subject','Test']
+  assert.deepEqual(list(box,{}),['Big order','Receipt','Test','No subject'])
+  assert.deepEqual(list(box,{real:true}).sort(),some)
+  assert.deepEqual(list(box,{real:true,search:'receipt'}),[])
+  db.exec('ALTER TABLE mails DROP COLUMN real')
+  const again=mailbox(db,{call,every:0})
+  t.after(()=>again.close())
+  assert.deepEqual(list(again,{real:true}).sort(),some)
+})
+
+test('The Real filter leaves out newsletters, receipts and automatic notices, by whole words',()=>{
+  const from=(address,name='')=>({name,address})
+  for (const [who,...texts] of [[from('ann@o.example','Ann'),'Order','Can we talk?'],[from('ann@dropbox.com'),'Hi','From a domain that only ends like another'],[from('ann@o.example'),'A new idea','Log in and confirm it. Your device is new']])
+    assert.equal(real(who,...texts),true,who.address+texts)
+  for (const [who,...texts] of [[from('info@x.com'),'Hi'],[from('hi@mail.stripe.com'),'Hi'],[from('No-Reply@o.example'),'Hi'],[from('a@o.example','GitHub Notifications'),'Hi'],[from('invoice+statements@o.example'),'Hi'],
+    [from('a@o.example'),'Sale','Text','Footer: Unsubscribe'],[from('a@o.example'),'Your verification\ncode'],[from('a@o.example'),'Hi','If you don’t email me again'],[from('a@o.example'),'New login from Oslo']])
+    assert.equal(real(who,...texts),false,who.address+texts)
 })
 
 test('Only a real change on one board is news on the other',()=>{

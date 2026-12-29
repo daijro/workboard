@@ -15,6 +15,9 @@ export function emailTab({post,board,main,esc,all,toast}) {
   // What this browser has opened. Nobody else is told, and the mailbox does not change.
   const read = (() => { try { return JSON.parse(localStorage.getItem(key)) || {since:Date.now()} } catch { return {since:Date.now()} } })()
   const remember = () => { try { localStorage.setItem(key,JSON.stringify(Object.fromEntries(Object.entries(read).slice(-1500)))) } catch {} }
+  // Only what people wrote, unless this browser was told otherwise.
+  let real = (() => { try { return localStorage.getItem('mail-all')===null } catch { return true } })()
+  const asked = () => ({...(account && {account}),...(search && {search}),...(real && {real})})
   const fresh = t => t.last > (read[t.thread] || read.since)
   const avatar = (who,cls='') => `<span class="avatar ${cls}" style="--hue:${hue(who.address)}" aria-hidden="true">${esc([...nameOf(who).replace(/^[^\p{L}\p{N}]+/u,'')][0]?.toUpperCase() || '?')}</span>`
 
@@ -39,7 +42,7 @@ export function emailTab({post,board,main,esc,all,toast}) {
     $('.list').innerHTML=all(threads,t=>`<button class="talk ${fresh(t)?'fresh':''}" data-do="talk" data-id="${esc(t.thread)}" aria-current="${t.thread===open}">
       ${avatar(t.from)}<span><span class="spread"><b>${esc(t.people.join(', '))}</b><time>${short(t.last)}</time></span>
       <span class="subject">${esc(t.subject)}${t.count>1?` <small>${t.count}</small>`:''}</span><small>${esc(t.text.replace(/ ?\[https?:[^\]\s]*\]?/g,'')) || '&nbsp;'}</small></span></button>`)+
-      (more?`<button class="link" data-do="talk-more">Show older ones</button>`:'')+(threads.length?'':`<p>${search?'Nothing found':board().mail.accounts.some(a=>a.state==='Reading')?'Reading the inbox…':'No emails'}</p>`)
+      (more?`<button class="link" data-do="talk-more">Show older ones</button>`:'')+(threads.length?'':`<p>${search?'Nothing found':board().mail.accounts.some(a=>a.state==='Reading')?'Reading the inbox…':'No emails'}${real?'. Turn off “Real” to see automatic ones too':''}</p>`)
   }
   function conversation(keep) {
     const el=$('.chat'), at=$('.log')?.scrollTop, ours=new Set(board().mail.accounts.flatMap(a=>a.own))
@@ -66,7 +69,7 @@ export function emailTab({post,board,main,esc,all,toast}) {
   async function load(keep) {
     const mine=++turn
     try {
-      const got=await post('mail_threads',{...(account && {account}),...(search && {search})})
+      const got=await post('mail_threads',asked())
       if (mine!==turn || !$('#mail')) return
       threads=got.threads
       more=got.more
@@ -106,7 +109,7 @@ export function emailTab({post,board,main,esc,all,toast}) {
       }
       const first=!$('#mail')
       if (first) {
-        main.innerHTML=`<div id="mail"><div class="rail" role="navigation" aria-label="Inboxes"></div><section class="chats" aria-label="Conversations"><div class="title"></div><input type="search" placeholder="Search" aria-label="Search emails" value="${esc(search)}"><div class="list"></div></section><section class="chat" aria-label="Conversation"></section></div>`
+        main.innerHTML=`<div id="mail"><div class="rail" role="navigation" aria-label="Inboxes"></div><section class="chats" aria-label="Conversations"><div class="title"></div><div class="seek"><input type="search" placeholder="Search" aria-label="Search emails" value="${esc(search)}"><button data-do="inbox-real" aria-pressed="${real}" title="Only emails that people wrote. Leaves out newsletters, receipts, codes and automatic notices">${icon('filter')}Real</button></div><div class="list"></div></section><section class="chat" aria-label="Conversation"></section></div>`
         let wait
         $('.chats input').oninput=e=>{ search=e.target.value.trim(); clearTimeout(wait); wait=setTimeout(load,250) }
         rows()
@@ -123,10 +126,16 @@ export function emailTab({post,board,main,esc,all,toast}) {
     subject:id=>chat?.mails.some(m=>m.id===id) ? chat.subject : '',
     async click(cmd,key) {
       if (cmd==='inbox') { account=Number(key); open=chat=undefined; rail(); conversation(); return load() }
+      if (cmd==='inbox-real') {
+        real=!real
+        try { real ? localStorage.removeItem('mail-all') : localStorage.setItem('mail-all','yes') } catch {}
+        $('.seek button').setAttribute('aria-pressed',real)
+        return load()
+      }
       if (cmd==='talk') return talk({thread:key})
       if (cmd==='talk-close') { open=chat=undefined; rows(); return conversation() }
       if (cmd==='talk-more') {
-        const got=await post('mail_threads',{...(account && {account}),...(search && {search}),before:threads.at(-1).last})
+        const got=await post('mail_threads',{...asked(),before:threads.at(-1).last})
         threads=[...threads,...got.threads]
         more=got.more
         return rows()

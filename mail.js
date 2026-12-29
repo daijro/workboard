@@ -40,6 +40,13 @@ export function split(text) {
   return shown ? {text:shown,quoted:lines.slice(cut,end).join('\n').trim()} : {text:text.trim(),quoted:''}
 }
 
+// The Real filter: what people write to each other, without newsletters, receipts, codes and automatic notices.
+// It compares whole words, like a mail search does: x.com is not dropbox.com, and a line break or another apostrophe in between does not matter.
+const phrase = list => new RegExp(`(?<![\\p{L}\\p{N}])(${list.map(t => t.match(/[\p{L}\p{N}]+/gu).join('[^\\p{L}\\p{N}]+')).join('|')})(?![\\p{L}\\p{N}])`,'iu')
+const bulk = phrase(['unsubscribe',"don't email me again",'verification code','signed up to receive','subscription was renewed','new login','new device','confirm your email'])
+const robot = phrase(['ko-fi.com','noreply','no-reply','notification','notifications','venmo.com','invoice','amexgms','feedback','x.com','stripe.com'])
+export const real = (from,...texts) => !robot.test(from.name+' '+from.address) && !bulk.test(texts.join('\n'))
+
 // Parses in a worker with little memory and little time. An email that breaks it is shown as unreadable, and the board goes on.
 function reader() {
   let worker
@@ -81,8 +88,12 @@ async function ask({host,password},name,args) {
   if ([401,403].includes(res.status)) throw Object.assign(Error('refused'),{authenticationFailed:true})
   const text = await res.text(), {result} = JSON.parse(text.split('\n').find(l => l.startsWith('data:'))?.slice(5) || text)
   if (!result) throw Error('no answer')
-  // An id in between may be gone.
-  return result.isError ? undefined : result.structuredContent ?? JSON.parse(result.content[0].text)
+  if (result.isError) {
+    // An id in between may be gone. Any other error passes, and the same email is asked for again.
+    if (/\bno (such )?(e-?mail|message)\b|not found|does not exist/i.test(result.content?.[0]?.text)) return
+    throw Error('no answer')
+  }
+  return result.structuredContent ?? JSON.parse(result.content[0].text)
 }
 const person = text => {
   const [,name,address] = String(text).match(/^(.{0,200}?)\s*<([^<>\s]{3,200})>$/) || [,'',String(text).trim().slice(0,200)]
@@ -99,6 +110,8 @@ const attachments = (node,found = []) => {
 
 export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open = dial,call = ask,every = 60000} = {}) {
   db.exec(schema)
+  if (!db.prepare('PRAGMA table_info(mails)').all().some(c => c.name === 'real')) db.exec('ALTER TABLE mails ADD COLUMN real INTEGER')
+  for (const m of db.prepare('SELECT * FROM mails WHERE real IS NULL').all()) db.prepare('UPDATE mails SET real=? WHERE id=?').run(Number(real(JSON.parse(m.sender),m.subject,m.text,m.quoted)),m.id)
   // Passwords are encrypted with a key that is not in the database, and so not in its backups.
   let key
   if (!keyFile) key = randomBytes(32)
@@ -137,14 +150,14 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
   }
 
   const known = db.prepare('SELECT thread FROM mails WHERE path=? AND message=?')
-  const insert = db.prepare(`INSERT INTO mails(path,account,folder,uid,message,thread,at,sender,people,subject,text,quoted,files) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(account,message) DO UPDATE SET folder=excluded.folder, uid=excluded.uid`)
+  const insert = db.prepare(`INSERT INTO mails(path,account,folder,uid,message,thread,at,sender,people,subject,text,quoted,files,real) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(account,message) DO UPDATE SET folder=excluded.folder, uid=excluded.uid, thread=excluded.thread`)
   const adopt = db.prepare('UPDATE mails SET thread=? WHERE path=? AND thread=?')
   function store(a,folder,uid,m,files) {
     const message = m.message || `<${uid}.${folder}@${a.address}>`, refs = [...new Set(m.refs)].filter(r => r !== message)
     const thread = m.thread || known.get(a.path,message)?.thread || refs.map(r => known.get(a.path,r)?.thread).find(Boolean) || refs[0] || message
-    const {text,quoted} = split(m.text)
-    insert.run(a.path,a.id,folder,uid,message,thread,m.at,JSON.stringify(m.from || {name:'',address:'unknown'}),JSON.stringify({to:m.to,cc:m.cc}),m.subject,text.slice(0,50000),quoted.slice(0,50000),JSON.stringify(files))
+    const {text,quoted} = split(m.text), from = m.from || {name:'',address:'unknown'}
+    insert.run(a.path,a.id,folder,uid,message,thread,m.at,JSON.stringify(from),JSON.stringify({to:m.to,cc:m.cc}),m.subject,text.slice(0,50000),quoted.slice(0,50000),JSON.stringify(files),Number(real(from,m.subject,m.text)))
     // Answers may arrive before what they answer.
     if (thread !== message) adopt.run(thread,a.path,message)
   }
@@ -160,21 +173,33 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
   }
 
   // Newest first here too. The service does not say which email answers which, so those with the same subject and the same person are one conversation.
+  // Colleagues also answer from an address of their own. Such an answer belongs here if its conversation is here already. Because answers are read
+  // before what they answer, everything is looked at a second time, once.
+  const here = db.prepare('SELECT 1 FROM mails WHERE path=? AND thread=? LIMIT 1')
+  const stuck = new Map()
   async function syncService(a) {
-    const source = {...a,password:passwordOf(a)}, ours = listed(a), f = JSON.parse(a.folders).all || {}, newest = (await call(source,'search_mail',{limit:1}))?.mails?.[0]?.id || 0
+    const source = {...a,password:passwordOf(a)}, ours = listed(a), team = new Set(ours.map(who => who.split('@')[1])), f = JSON.parse(a.folders).all || {}, newest = (await call(source,'search_mail',{limit:1}))?.mails?.[0]?.id || 0
     f.top ??= newest
     f.back ??= f.top + 1
-    for (let step = 0; f.top < newest || f.back > 1; step++) {
-      const id = f.top < newest ? ++f.top : --f.back, mail = await call(source,'read_mail',{id})
+    for (let step = 0; f.top < newest || f.back > 1 || (f.again ??= f.top + 1) > 1; step++) {
+      const id = f.top < newest ? ++f.top : f.back > 1 ? --f.back : --f.again
+      let mail
+      try { mail = await call(source,'read_mail',{id}) } catch (e) {
+        // Next round goes on here. An email that can never be read must not hold up the others, so after ten rounds it is left out.
+        const n = stuck.get(a.id)?.id === id ? stuck.get(a.id).n+1 : 1
+        stuck.set(a.id,{id,n})
+        if (e.authenticationFailed || n < 10) throw e
+      }
       if (closed || !account.get(a.id)) return
       const from = person(mail?.from?.[0] || ''), to = (mail?.to || []).map(person), cc = (mail?.cc || []).map(person), mine = who => ours.includes(who.address.toLowerCase())
-      const wanted = mail && [from,...to,...cc].some(mine)
+      const subject = String(mail?.subject || '').slice(0,300).trim(), about = title(subject), people = [from,...to,...cc], inside = who => team.has(who.address.toLowerCase().split('@')[1])
+      const talk = who => `service ${a.id} ${who.address.toLowerCase()} ${about.toLowerCase()}`, outside = people.filter(who => !inside(who)), ongoing = outside.map(talk).find(t => here.get(a.path,t))
+      const wanted = mail && (people.some(mine) || (ongoing && people.some(inside) && subject !== about && subject.endsWith(about)))
       if (wanted) {
-        const subject = String(mail.subject || '').slice(0,300), other = [from,...to,...cc].find(who => !mine(who)) || from
-        store(a,'all',id,{message:`<${id}.${a.id}@service>`,refs:[],thread:`service ${a.id} ${other.address.toLowerCase()} ${title(subject).toLowerCase()}`,at:Date.parse(mail.received) || Date.now(),from,to,cc,subject,text:String(mail.text || '')},
+        store(a,'all',id,{message:`<${id}.${a.id}@service>`,refs:[],thread:ongoing || talk(outside[0] || people.find(who => !mine(who)) || from),at:Date.parse(mail.received) || Date.now(),from,to,cc,subject,text:String(mail.text || '')},
           (mail.attachments || []).slice(0,50).map(file => ({name:String(file.name ?? file).slice(0,200)})))
       }
-      if (step % 20 === 19 || wanted || (f.top >= newest && f.back <= 1)) db.prepare('UPDATE mail_accounts SET folders=? WHERE id=?').run(JSON.stringify({all:f}),a.id)
+      if (step % 20 === 19 || wanted || (f.top >= newest && f.back <= 1 && !(f.again > 1))) db.prepare('UPDATE mail_accounts SET folders=? WHERE id=?').run(JSON.stringify({all:f}),a.id)
       if (step % 20 === 19) announce(a.path)
     }
     announce(a.path)
@@ -236,10 +261,10 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
 
   const reads = {
     mail_threads(path,args) {
-      const {account:id,search,before} = z.strictObject({account:z.int().positive().optional(),search:z.string().trim().max(200).optional(),before:z.number().optional()}).parse(args)
+      const {account:id,search,before,real:only} = z.strictObject({real:z.boolean().optional(),account:z.int().positive().optional(),search:z.string().trim().max(200).optional(),before:z.number().optional()}).parse(args)
       const like = search ? '%'+search.replace(/[\\%_]/g,'\\$&')+'%' : null
-      const rows = db.prepare(`SELECT thread, MAX(at) AS last FROM mails WHERE path=?1 AND (?2 IS NULL OR account=?2) AND (?3 IS NULL OR subject LIKE ?3 ESCAPE '\\' OR text LIKE ?3 ESCAPE '\\' OR sender LIKE ?3 ESCAPE '\\' OR people LIKE ?3 ESCAPE '\\')
-        GROUP BY thread HAVING last < ?4 ORDER BY last DESC LIMIT ${page+1}`).all(path,id ?? null,like,before ?? 8.64e15)
+      const rows = db.prepare(`SELECT thread, MAX(at) AS last FROM mails WHERE path=?1 AND (?2 IS NULL OR account=?2) AND (?3 IS NULL OR subject LIKE ?3 ESCAPE '\\' OR text LIKE ?3 ESCAPE '\\' OR sender LIKE ?3 ESCAPE '\\' OR people LIKE ?3 ESCAPE '\\') AND (?5 = 0 OR real = 1)
+        GROUP BY thread HAVING last < ?4 ORDER BY last DESC LIMIT ${page+1}`).all(path,id ?? null,like,before ?? 8.64e15,Number(only ?? false))
       const ours = new Set(accounts.all(path).flatMap(own))
       return {more:rows.length > page,threads:rows.slice(0,page).map(({thread,last}) => {
         const every = inThread.all(path,thread), mails = once(every), end = mails.at(-1), senders = mails.map(m => JSON.parse(m.sender))

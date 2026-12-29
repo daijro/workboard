@@ -245,7 +245,10 @@ main:has(#mail){padding:0}
 .chats{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line)}
 .chats .title{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:14px 16px 10px}
 .chats .title .link{margin-left:auto;font-size:12px}
-.chats>input{width:auto;margin:0 12px 12px}
+.seek{display:flex;gap:8px;margin:0 12px 12px}
+.seek input{flex:1;width:auto;min-width:0;margin:0}
+.seek button{height:auto;color:var(--quiet)}
+.seek [aria-pressed=true]{background:var(--surface);border-color:#555;color:var(--text)}
 .list{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#444 transparent}
 .list>p,.list>.link{padding:12px 16px}
 .talk{display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px;width:100%;height:auto;padding:10px 16px;border:0;background:none;color:var(--soft);text-align:left}
