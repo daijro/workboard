@@ -1,5 +1,6 @@
 // A stdio-only client needs just this file and Node. Identity stays on the HTTP server.
 // With arguments it calls one tool and prints the answer: node stdio.mjs claim '{"id":4}'. `tools` lists them all. `import-docs <folder>` uploads a handbook. `skills <folder>` brings the board's skills there up to date.
+// `watch` stays connected and prints one line of JSON for each thing that happens, watch '{"mine":true}' only for what concerns this agent.
 import { createInterface } from 'node:readline'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 
@@ -43,9 +44,42 @@ async function saveSkills(folder) {
   }
 }
 
+// Whatever happened while the line was down comes first when it is back.
+async function watch(options) {
+  let since, wait = 1
+  // Ends with the watcher that started it, however that ends.
+  process.on('disconnect',() => process.exit())
+  for (;;) {
+    const to = new URL(url)
+    to.protocol = to.protocol.replace('http','ws')
+    for (const [k,v] of Object.entries({...options,...(since !== undefined && {since})})) to.searchParams.set(k,v)
+    await new Promise(resolve => {
+      const ws = new WebSocket(to,{headers})
+      ws.onmessage = ({data}) => {
+        const {what,next} = JSON.parse(data)
+        wait = 1
+        if (what === 'connected') {
+          since ??= next
+          console.error('Connected')
+        } else {
+          since = Math.max(since,next)
+          console.log(data)
+        }
+      }
+      ws.onerror = () => {}
+      ws.onclose = resolve
+    })
+    // An ordinary call says why it did not work.
+    console.error('Disconnected. '+await send('{"jsonrpc":"2.0","id":1,"method":"tools/list"}').then(() => 'Trying again',e => e.message))
+    await new Promise(resolve => setTimeout(resolve,wait*1000))
+    wait = Math.min(wait*2,60)
+  }
+}
+
 let [tool,args] = process.argv.slice(2)
 if (tool) {
   try {
+    if (tool === 'watch') await watch(JSON.parse(args || '{}'))
     if (tool === 'import-docs') {
       const pages = readdirSync(args,{recursive:true}).map(file => file.replaceAll('\\','/')).filter(file => file.endsWith('.md'))
         .map(file => ({file,raw:readFileSync(args+'/'+file,'utf8')}))

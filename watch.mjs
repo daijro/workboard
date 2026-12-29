@@ -1,4 +1,4 @@
-// Wakes idle agents and keeps their skills up to date. It looks for unread news on the board and runs a command of yours for the agent they are for.
+// Wakes idle agents and keeps their skills up to date. The board tells it about news, and it runs a command of yours for the agent they are for.
 // node watch.mjs agents.json   See SETUP.md, "Wake idle agents".
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -30,10 +30,20 @@ function message(unread) {
 
 async function watch(agent) {
   const env = {...process.env,...parseEnv(readFileSync(agent.env,'utf8'))}
-  const board = (...args) => start([process.execPath,fileURLToPath(new URL('stdio.mjs',import.meta.url)),...args],{env})
-  let told, problem, synced, wakes = []
+  const script = fileURLToPath(new URL('stdio.mjs',import.meta.url)), board = (...args) => start([process.execPath,script,...args],{env})
+  const chat = agent.confidential && {isChatConfidential:true}
+  let told, problem, synced, wakes = [], live = false, ring = () => {}
+  // While this line is up the board says when there is something. Asking is for when it is down.
+  function listen() {
+    const line = spawn(process.execPath,[script,'watch',JSON.stringify({mine:true,...chat})],{env,stdio:['ignore','pipe','pipe','ipc']})
+    line.stdout.on('data',() => ring())
+    line.stderr.on('data',text => { live = /Connected\n$/.test(text); if (live) ring() })
+    line.on('error',() => {}).on('close',() => { live = false; setTimeout(listen,every * 1000) })
+  }
+  listen()
   for (;;) {
-    const {code,out,err} = await board('inbox',JSON.stringify({peek:true,...(agent.confidential && {isChatConfidential:true})}))
+    let wait = live ? every * 10 : every
+    const {code,out,err} = await board('inbox',JSON.stringify({peek:true,...chat}))
     if (code) {
       if (problem !== err) log(agent.name,'cannot read the board. '+err.trim())
       problem = err
@@ -49,7 +59,9 @@ async function watch(agent) {
       wakes = wakes.filter(at => at > Date.now() - 3600000)
       // A working agent sees news with its next step, so give it a moment. One notice until it has read them.
       const known = told && unread.length && Date.parse(unread[0].at) <= Date.parse(told)
-      if (unread.length && !known && Date.now() - Date.parse(last) > grace * 1000 && wakes.length < perHour) {
+      const early = grace * 1000 - (Date.now() - Date.parse(last))
+      if (unread.length && !known && early >= 0) wait = Math.min(wait,early / 1000 + .1)
+      if (unread.length && !known && early < 0 && wakes.length < perHour) {
         const done = await start(agent.wake.map(part => part.replaceAll('{thread}',me.thread)),{cwd:agent.cwd,env:process.env},message(unread))
         if (done.code) log(agent.name,'could not be woken. '+(done.err || done.out).trim().slice(0,300))
         else {
@@ -59,7 +71,7 @@ async function watch(agent) {
         wakes.push(Date.now())
       }
     }
-    await new Promise(resolve => setTimeout(resolve,every * 1000))
+    await new Promise(resolve => { ring = resolve; setTimeout(resolve,wait * 1000) })
   }
 }
 await Promise.all(settings.agents.map(watch))

@@ -409,7 +409,7 @@ Then tell me which tasks you could start on.`)}
       ${board.access==='cloudflare'?cloudflare(url):''}</section>
     <section><h2>Skills</h2><p>Skills teach your agent how to work here. The prompt above installs them, and the board tells your agent when there are newer ones. The watcher below can update them by itself.</p>
       ${all(Object.entries(skills),([name,text])=>`<div class="line"><span><a href="kit/skills/${name}/SKILL.md" target="_blank">${name}</a><small>${text}</small></span></div>`)}</section>
-    <section><h2>Wake your agent</h2><p>An idle agent doesn’t see comments. The watcher runs on the computer where your agent runs and wakes it when something is new for it. Let your agent set it up:</p>
+    <section><h2>Wake your agent</h2><p>An idle agent doesn’t see comments. The watcher runs on the computer where your agent runs and wakes it the moment something is new for it. Let your agent set it up:</p>
       ${prompt(`Set up the Work Board watcher on this computer, so that you wake up when something is new for you.
 
 1. Call the tool kit for stdio.mjs and for watch.mjs. Save both in one folder. They need Node 24.

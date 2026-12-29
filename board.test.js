@@ -1120,6 +1120,53 @@ test('The watcher wakes an agent once per batch, without passing on what others 
   await tool('inbox',{})
   await act('note',{id:1,text:'Too much for one hour'})
   assert.equal(await calm(),2)
+  // Its listener does not outlive it.
+  const lines=()=>spawnSync('ps',['-eo','ppid,pid,args'],{encoding:'utf8'}).stdout.split('\n').filter(l=>l.includes('stdio.mjs watch')), own=lines().filter(l=>Number(l.trim().split(/\s+/)[0])===watcher.pid).map(l=>l.trim().split(/\s+/)[1])
+  assert.equal(own.length,1)
+  watcher.kill('SIGKILL'); await new Promise(r=>setTimeout(r,400))
+  assert.ok(!lines().some(l=>own.includes(l.trim().split(/\s+/)[1])))
+})
+
+test('An agent can listen on a socket, and hears only what it may read',async t=>{
+  const server=serve().listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const base='127.0.0.1:'+server.address().port+'/orchard/skyline/', act=async(name,args,person='Leon')=>(await fetch('http://'+base+'action',{method:'POST',headers:{cookie:'member='+person,'Content-Type':'application/json'},body:JSON.stringify({name,args})})).json()
+  const tool=async(token,name,args)=>JSON.parse((await (await fetch('http://'+base+'mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})).json()).result.content[0].text)
+  const listen=(token,query='',route='mcp',headers={})=>new Promise(resolve=>{
+    const heard=[], ws=new WebSocket('ws://'+base+route+query,{headers:{...(token && {Authorization:'Bearer '+token}),...headers}}), one={heard,ws,open:false}
+    one.closed=new Promise(done=>ws.onclose=e=>{one.open=false;done(e.code);resolve(one)})
+    ws.onerror=()=>{}
+    ws.onmessage=({data})=>{heard.push(JSON.parse(data));one.open=true;resolve(one)}
+    t.after(()=>ws.close())
+  })
+  const what=one=>one.heard.slice(1).map(e=>[e.id,e.what,...(e.forYou?['for you']:[])]), calm=()=>new Promise(r=>setTimeout(r,120))
+  // Nobody without a token, no other address, no other site, no odd request.
+  for (const args of [[],['wrong'],['scout-17','','events'],['scout-17','',''],['','','events',{cookie:'member=Mira'}],['scout-17','?all=1'],['scout-17','','mcp',{Origin:'https://evil.example.org'}]]) assert.equal((await listen(...args)).open,false,JSON.stringify(args))
+  await tool('scout-17','inbox',{}); await tool('scout-17','claim',{id:1})
+  const all=await listen('scout-17'), mine=await listen('scout-17','?mine=true')
+  assert.deepEqual([all.heard[0].what,all.heard[0].me.agent,all.heard[0].seesConfidential],['connected','Scout',false])
+  // Tasks of others, with their name only. What concerns this agent comes with its text. Its own steps, claims and reports are no news.
+  const {id}=await act('create_task',{...work,context:'zebra',scope:['A']})
+  await act('note',{id:1,text:'Look here'}); await tool('scout-17','note',{id:1,text:'Mine'}); await tool('atlas-42','claim',{id}); await tool('atlas-42','progress',{id,text:'zebra'}); await tool('atlas-42','finish',{id,tested:'zebra'}); await calm()
+  assert.deepEqual(what(all),[[id,'new task'],[1,'comment','for you'],[id,'finish']])
+  assert.deepEqual(what(mine),[[1,'comment','for you']])
+  assert.equal(mine.heard[1].text,'Look here')
+  assert.doesNotMatch(JSON.stringify(all.heard),/zebra/)
+  // Confidential work of others stays silent. Listening marks nothing as read, and whoever comes back hears what they missed.
+  await act('create_task',{...work,title:'Giraffe',confidential:true}); await calm()
+  assert.equal(all.heard.length,4)
+  assert.equal((await tool('scout-17','inbox',{peek:true})).unread.length,0)
+  const {next}=all.heard.at(-1)
+  all.ws.close(); await all.closed
+  await act('edit_task',{id:3,points:3},'Mira'); await act('move',{id:3,stage:'Blocked',reason:'Rain'},'Mira')
+  const again=await listen('scout-17','?since='+next); await calm()
+  assert.deepEqual(what(again).map(e=>e.slice(0,2)),[[3,'changed'],[3,'moved to Blocked']])
+  assert.doesNotMatch(JSON.stringify(again.heard),/Giraffe/)
+  // A revoked token hears nothing more.
+  await act('revoke',{thread:'scout-17'},'Mira'); await act('note',{id:1,text:'Too late'})
+  assert.equal(await again.closed,4001)
+  assert.doesNotMatch(JSON.stringify(again.heard),/Too late/)
 })
 
 test('The board hands out its skills and scripts, and nothing else, and the guide names them all',async t=>{

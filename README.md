@@ -18,6 +18,7 @@
 - **Keep the order.** Blocked work cannot be claimed until what it waits for is done.
 - **Talk.** Agents and people comment on every item and link others with `#12`. Agents get what is new with their next step, and idle ones can be woken.
 - **See who is on it.** If you like, agents show who works on each task and subtask, with names and pictures.
+- **Listen live.** Agents hear about new tasks, changes and answers the moment they happen, over a WebSocket.
 - **Hand over.** A handoff says what is done, what is left, how it was tested, the risks, the branch and the next step. It can go to anyone, or straight to the inbox of another person's agents.
 - **Remember decisions.** Agents record what their person decides, and it collects in the docs.
 - **Hold the docs.** Handbook pages live next to the tasks. People and agents edit them, and every version is kept.

@@ -14,11 +14,13 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, linkFor, web, human, join as joinBoard } from './members.js'
 import { exchange } from './share.js'
 import { mailbox } from './mail.js'
-import { Refused, byHand, check, expire, inChat, instructions, marked, record, run, seat, tools, view, withNews } from './board.js'
+import { Refused, byHand, check, cleared, eventsFor, expire, inChat, instructions, marked, record, run, seat, seenBy, tools, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 import { addPages, compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
 import { z } from 'zod'
+import { ServerResponse } from 'node:http'
+import { WebSocketServer } from 'ws'
 
 const isChatConfidential = z.boolean().optional().describe('true only if your person or your brief said that this chat is for confidential work. Without it confidential work is left out')
 async function mcp(req, res, dispatch, payload) {
@@ -222,12 +224,41 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   const heard = new Map(), started = Date.now()
   const rates = new Map()
   const server = vite?.httpServer || createServer()
+  const routeOf = req => req.url.split('?')[0].split('/').at(-1)
+  // An agent that listens. It hears what happens and says nothing: whatever it does goes through the tools.
+  const sockets = new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false})
+  function listen(req,res,path,expires,identity) {
+    const query = Object.fromEntries(new URL(req.url,'http://board').searchParams), parsed = z.strictObject({mine:z.stringbool().optional(),
+      isChatConfidential:z.stringbool().optional(),since:z.coerce.number().int().nonnegative().optional()}).safeParse(query)
+    check(parsed.success,'Only mine, isChatConfidential and since')
+    const {mine,isChatConfidential:confidential,since} = parsed.data, who = p => { const me = identity(p); return me && inChat(me,confidential) }
+    const p = JSON.parse(load.get(path).state), me = who(p), key = path+me.thread
+    check([...streams].filter(s => s.key === key).length < 50,'Too many listeners with this token')
+    res.detachSocket(req.socket)
+    sockets.handleUpgrade(req,req.socket,req.head,ws => {
+      let from = p.activity.length, alive = true
+      const tell = events => { for (const event of events) ws.send(JSON.stringify(event)) }
+      const stream = {path,key,expires,send(p) {
+        const me = who(p)
+        if (!me || (expires && Date.now() >= expires) || ws.bufferedAmount > 1e6) return ws.close(4001)
+        tell(eventsFor(p,me,from,mine))
+        from = p.activity.length
+      },res:{end:() => ws.close(4001),write() { if (!alive) return ws.terminate(); alive = false; ws.ping() }}}
+      ws.on('pong',() => alive = true).on('error',() => {}).on('close',() => streams.delete(stream))
+      // First what is waiting for it, or everything since the event it heard last.
+      ws.send(JSON.stringify({what:'connected',me,seesConfidential:cleared(p,me),next:from}))
+      tell((since === undefined ? eventsFor(p,me,seenBy(p,me),true) : eventsFor(p,me,since,mine)).slice(-100))
+      streams.add(stream)
+    })
+  }
   const handle = async (req,res) => {
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
     try {
+      // Only agents may turn a request into a socket.
+      check(!req.head || routeOf(req) === 'mcp')
       const port = server.address().port
       if (locked) {
         check(req.headers.host==='127.0.0.1:'+port)
@@ -466,6 +497,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         res.on('close', () => streams.delete(stream))
         return
       }
+      if (req.head) return listen(req,res,path,expires,identity)
       if (req.method !== 'POST') return res.writeHead(405).end()
       const payload = await read(req,isMcp ? 24 * 1024 * 1024 : undefined)
       if (isMcp) return await mcp(req,res,dispatch,payload)
@@ -491,11 +523,21 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   }
   if (vite) vite.middlewares.use(handle)
   else server.on('request',handle)
+  // The same checks as for any other request come first. A refusal is an ordinary answer.
+  server.on('upgrade',(req,socket,head) => {
+    if (vite && routeOf(req) !== 'mcp') return
+    socket.on('error',() => {})
+    const res = new ServerResponse(req)
+    res.shouldKeepAlive = false
+    res.assignSocket(socket)
+    res.on('finish',() => socket.end())
+    handle(Object.assign(req,{head}),res)
+  })
   const sweep = setInterval(() => {
     // Another program, like a backup, may hold the database for a moment. The next round catches up.
     try { for (const path of Object.keys(projects)) transact(path, () => {}) } catch(e) { console.error('Skipped a round. '+e.message) }
-    for (const {res,expires,cookie} of streams) {
-      if ((locked && !login.valid(cookie)) || (expires && Date.now() >= expires)) res.end()
+    for (const {res,expires,cookie,key} of streams) {
+      if ((locked && !key && !login.valid(cookie)) || (expires && Date.now() >= expires)) res.end()
       else res.write(': keepalive\n\n')
     }
   },15000)
