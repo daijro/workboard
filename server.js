@@ -486,15 +486,19 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
         res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
         res.write('data: '+last+'\n\n')
         const stream = {path, res, expires, cookie, send(p) {
-          if (expires && Date.now() >= expires) return res.end()
+          // Nothing may be written after the end. That would stop the whole board.
+          if (res.writableEnded) return
           const me = identity(p)
-          if (!me || res.writableNeedDrain) return res.end()
+          if (!me || (expires && Date.now() >= expires)) return res.end()
+          // Somebody with a slow connection skips what they cannot take, and gets the newest state afterwards.
+          if (res.writableNeedDrain) return
           const next = JSON.stringify(webView(view(p,me),path,p))
           if (next !== last) res.write('data: '+next+'\n\n')
           last = next
         }}
         streams.add(stream)
-        res.on('close', () => streams.delete(stream))
+        res.on('drain', () => stream.send(JSON.parse(load.get(path).state)))
+        res.on('error', () => {}).on('close', () => streams.delete(stream))
         return
       }
       if (req.head) return listen(req,res,path,expires,identity)
@@ -538,7 +542,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
     try { for (const path of Object.keys(projects)) transact(path, () => {}) } catch(e) { console.error('Skipped a round. '+e.message) }
     for (const {res,expires,cookie,key} of streams) {
       if ((locked && !key && !login.valid(cookie)) || (expires && Date.now() >= expires)) res.end()
-      else res.write(': keepalive\n\n')
+      else if (!res.writableEnded) res.write(': keepalive\n\n')
     }
   },15000)
   if (mail.every !== 0) post.start()

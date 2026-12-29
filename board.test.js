@@ -1127,6 +1127,23 @@ test('The watcher wakes an agent once per batch, without passing on what others 
   assert.ok(!lines().some(l=>own.includes(l.trim().split(/\s+/)[1])))
 })
 
+test('A visitor with a slow connection neither stops the board nor loses the last state',async t=>{
+  const server=serve().listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const port=server.address().port, path='/orchard/skyline/', act=async(name,args)=>(await fetch('http://127.0.0.1:'+port+path+'action',{method:'POST',headers:{cookie:'member=Mira','Content-Type':'application/json'},body:JSON.stringify({name,args})})).status
+  const slow=await new Promise(resolve=>rawRequest({port,host:'127.0.0.1',path:path+'events',headers:{host:'127.0.0.1:'+port,cookie:'member=Mira'}},resolve).end())
+  slow.pause()
+  for (let n=0;n<110;n++) assert.equal(await act('note',{id:1,text:n+' '+'x'.repeat(3900)}),200)
+  // It reads again and gets the newest state, on the same connection.
+  let text=''
+  slow.setEncoding('utf8').on('data',d=>text+=d).resume()
+  for (let n=0;n<100 && !text.slice(-2e6).includes('"109 xxx');n++) await new Promise(r=>setTimeout(r,50))
+  assert.match(text.slice(-2e6),/"109 xxx/)
+  assert.equal(slow.complete,false)
+  slow.destroy()
+})
+
 test('An agent can listen on a socket, and hears only what it may read',async t=>{
   const server=serve().listen(0,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve))
