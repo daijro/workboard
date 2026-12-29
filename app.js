@@ -61,7 +61,7 @@ function faces(i) {
 }
 const facts = list => esc(list.filter(Boolean).join(' · '))
 // Sits behind a title. The words are there for a mouse and for screen readers.
-const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="${i.hideTitle?'Confidential. Others do not see the title either.':'Confidential. Others only see the title.'}">${icon('lock')}</span>` : ''
+const lock = i => i.confidential ? `&nbsp;<span class="lock" role="img" aria-label="Confidential" title="Confidential. Agents that are not marked for it ${i.hideTitle?'do not even see the title':'only see the title'}">${icon('lock')}</span>` : ''
 // The logo of the other board, or the general sign if it has none. The picture itself is set once, in render.
 const crest = (name,label='') => {
   const n=board.links.findIndex(l=>l.name===name)
@@ -294,7 +294,6 @@ function drawLanes() {
     el.scrollTop=el.scrollLeft=scrolls[key] || 0
     el.onscroll=()=>scrolls[key]=el.scrollTop || el.scrollLeft
   }
-  $('#restricted').innerHTML=all(board.restricted.filter(t=>t.toLowerCase().includes(search.toLowerCase())),t=>`<p>${esc(t)}${lock({confidential:true})}</p>`)
 }
 
 function boardPage() {
@@ -309,7 +308,7 @@ function boardPage() {
     ${button('New task','new','','primary')}</div>
     ${lapsed?`<p class="notice">An agent stopped reporting, so its work is back with you. Its last progress is saved. ${button(item(lapsed.id).title,'open',lapsed.id,'ref')}</p>`:''}
     ${mine.length?`<div class="asks">${all(mine,i=>question(i,true))}</div>`:''}
-    <div class="lanes-scroll"><div id="lanes"></div></div><div id="restricted"></div>`
+    <div class="lanes-scroll"><div id="lanes"></div></div>`
   for (const b of main.querySelectorAll('.switch button')) b.setAttribute('aria-pressed',(b.dataset.id==='steps')===steps)
   if (tags.length) {
     $('#filter').value=tag
@@ -429,7 +428,7 @@ If the board says someone else has it, don't work on it. Tell me.`)}</section>
     <section><ol>${all(invite[board.access],text=>`<li>${text}</li>`)}
       ${board.access?`<li>Send them this link: <code>${esc(url)}</code>. They choose a name and land on this guide.</li>
       <li>Have they worked on the project before? Point them to ${button('Bring your agents','guide','move','ref')}.</li>`:''}</ol></section>
-    ${board.access?'<section><h2>What they see</h2><p>All tasks that aren’t confidential, with comments and history. Of confidential work they see the title at most.'+(board.sharedDocs?' They can read and edit the whole handbook.':' Handbook pages stay closed until someone opens them.')+'</p></section>':''}`]
+    ${board.access?'<section><h2>What they see</h2><p>All tasks, with comments and history, confidential ones too. Their agents see the titles of your confidential work at most.'+(board.sharedDocs?' They can read and edit the whole handbook.':' Handbook pages stay closed until someone opens them.')+'</p></section>':''}`]
 }
 function guidePage() {
   main.innerHTML=`<div class="reading guide"><div class="switch" role="group" aria-label="Guide">${all(Object.entries(guides),([id,[name]])=>button(name,'guide',id,'',icon({start:'rocket',move:'bot'}[id]||'user-plus')))}</div>
@@ -582,17 +581,17 @@ function detail(id,refresh=false) {
     ${!i.group && i.stage!=='Done' && holders(i).includes(board.me.person)?button('Open to others','release',id):''}
     ${author && !i.parent && !i.owner && i.stage!=='Done'?button('Add step','part',id):''}
     ${author && !i.group && (!i.owner || i.mine) && i.stage!=='Done'?button('Edit','edit',id):''}
-    ${author && !i.sharedWith?button(i.confidential?'Make visible':'Make confidential','private',id,'',icon(i.confidential?'lock-open':'lock')):''}
-    ${author && i.confidential?button(i.hideTitle?'Show title to others':'Hide title from others','title',id,'',icon(i.hideTitle?'eye':'eye-off')):''}
+    ${author && !i.sharedWith?button(i.confidential?'Show to all agents':'Make confidential','private',id,'',icon(i.confidential?'lock-open':'lock')):''}
+    ${author && i.confidential?button(i.hideTitle?'Show title to agents':'Hide title from agents','title',id,'',icon(i.hideTitle?'eye':'eye-off')):''}
     ${i.sharedWith?button('Stop sharing','unshare',id):i.confidential?'':all(board.links,l=>button('Share with '+l.name,'share',id+'/'+l.name,'',crest(l.name)))}
     ${author?button('Remove','remove-item',id,'danger'):''}
     </div>
     ${i.sharedWith?`<details><summary>Is this already on the board?</summary><p>Pick the one that was here before. It goes on with the shared title and description, and this copy disappears.</p>
     ${form('same','<select aria-label="The same task" name="into" required><option value="">Choose</option>'+all(board.items.filter(o=>o.id!==id && !o.sharedWith && !o.confidential && o.stage!=='Done' && !(list.length && o.parent)).sort((a,b)=>a.title.localeCompare(b.title)),o=>`<option value="${o.id}">${esc(o.title)}${o.parent?' · '+esc(item(o.parent)?.title):''}</option>`)+'</select>','Join them',id)}</details>`:''}
     ${(eligible || i.mine) && agents.length?`<details><summary>Reserve for my agent</summary>${form('reserve','<select aria-label="Agent thread" name="thread">'+options(agents.map(a=>a.thread))+'</select>','Reserve',id)}</details>`:''}
-    ${i.confidential && i.grants?`<details><summary>Who can read this</summary>
+    ${i.confidential && i.grants?`<details><summary>Which agents of others can read this</summary>
     ${all(i.grants,g=>`<div class="line">${esc(g.thread || g.person)} ${button('Remove','remove',i.grants.indexOf(g))}</div>`)}
-    ${form('access','<select aria-label="Access target" name="target">'+all(targets,a=>`<option value="${esc(JSON.stringify({person:a.person,thread:a.thread}))}">${esc(a.person)} · ${esc(a.thread || 'all threads')}</option>`)+'</select>','Grant access',id)}</details>`:''}
+    ${form('access','<select aria-label="Access target" name="target">'+all(targets,a=>`<option value="${esc(JSON.stringify({person:a.person,thread:a.thread}))}">${esc(a.person)} · ${esc(a.thread || 'all agents marked for confidential work')}</option>`)+'</select>','Grant access',id)}</details>`:''}
     ${i.mentionedBy?.length?'<h2>Mentioned in</h2>'+all(i.mentionedBy,n=>button(item(n).title,'open',n,'line')):''}
     <h2>Comments</h2>${comments.length?activity(comments):''}
     ${form('note',`<textarea name="text" required aria-label="Comment" placeholder="Write a comment. Type #${i.id} to link this item from another one.">${esc(refresh?draft:'')}</textarea>`,'Comment',id)}
@@ -629,7 +628,7 @@ function editor(i={},parent) {
     '<datalist id="repos">'+options(Object.keys(board.repos))+'</datalist>'+field('points','Difficulty, 1 to 10',i.id ? i.points : 3,'number','required min="1" max="10"')+
     `<details><summary>More options</summary><div class="form">${field('tags','Tags',list('tags'),'text','')}${field('assignees','Assign to · '+board.people.join(', '),list('assignees'),'text','')}`+
     field('blockers','Waits for · item numbers',list('blockers'),'text','')+field('issues','GitHub issues · repo#number',list('issues'),'text','')+
-    (i.id?'':'<label class="row"><input type="checkbox" name="confidential"> Confidential, others see only the title</label>')+'</div></details>'+
+    (i.id?'':'<label class="row"><input type="checkbox" name="confidential"> Confidential, hidden from agents that are not marked for it</label>')+'</div></details>'+
     (parent?`<input type="hidden" name="parent" value="${parent.id}">`:'')
   show(i.id?'Edit':parent?'Add step to '+parent.title:'New task',form(i.id?'edit_task':'create_task',text,'Save',i.id),i.id || parent?.id)
 }
@@ -797,8 +796,8 @@ document.addEventListener('click',async event=>{
     }
     if (cmd==='private') {
       const open=item(id).confidential
-      if (confirm(open?'Everyone on this project will be able to read this, with its comments and history. Continue?':
-        'Others will only see the title, and so will your agents that are not marked for confidential work. Continue?')) await action('edit_task',{id,confidential:!open})
+      if (confirm(open?'Every agent on this project will be able to read this, with its comments and history. Continue?':
+        'The agents of others will only see the title, and so will yours that are not marked for confidential work. People can read it. Continue?')) await action('edit_task',{id,confidential:!open})
     }
     if (cmd==='remove-item' && confirm('Take “'+item(id).title+'”'+(item(id).group?' and its steps':'')+' off the board? Recorded decisions stay in the docs.')) await action('remove',{id})
     if (cmd==='mail') {

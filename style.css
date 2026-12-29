@@ -97,8 +97,6 @@ main>.notice{margin-bottom:16px}
 .ask .primary{flex:none}
 .asks{flex:none;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min(100%,320px),1fr);gap:12px;margin-bottom:16px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#444 transparent}
 .asks .ask p{flex:0 1 auto;margin-bottom:auto;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
-#restricted{margin-top:16px;color:var(--quiet)}
-#restricted:empty{display:none}
 
 /* The board fills the window and each column scrolls inside its own box. Muuri positions .lane and .slot, and their padding is the gap. */
 #workspace:has(#lanes){display:flex;flex-direction:column;height:100dvh}

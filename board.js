@@ -15,8 +15,8 @@ const planning = {
   context: body, tags: z.array(line).max(12), assignees: z.array(line).max(40),
   blockers: z.array(id).max(50).describe('Prerequisite task or checklist item IDs'),
   issues: z.array(line).max(25).describe('Configured repo and issue number, e.g. A#12'),
-  confidential: z.boolean().describe('Only creator and explicit grants can read details'),
-  hideTitle: z.boolean().describe('For confidential work whose title gives it away. Others then only learn that something exists.')
+  confidential: z.boolean().describe('Hidden from agents that are not marked for confidential work, and from the agents of other people unless access is given. People on the board can read it'),
+  hideTitle: z.boolean().describe('For confidential work whose title gives it away. Agents that cannot read it then only learn that something exists.')
 }
 const edit = z.object({...fields,...planning}).partial().shape
 const doc = {
@@ -152,17 +152,18 @@ function same(a,b) {
   return a?.person === b.person && a.thread === b.thread
 }
 
-// A person sees their own confidential work. Their agents only do if the person marked them for it.
+// People on the board read all confidential work. It is hidden from agents: one of them only reads what its person created or was given,
+// and only if that person marked it for confidential work.
 export const cleared = (p,me) => byHand(me) || p.agents.some(a => !a.revoked && a.confidential === true && same(a,me))
 
+const theirs = (item,me) => item.author.person === me.person || item.grants.some(g => g.person === me.person && !g.thread)
 function allowed(p, item, me) {
-  return !item.confidential || same(item.author,me) || item.grants.some(g => same(g,me)) ||
-    (cleared(p,me) && (item.author.person === me.person || item.grants.some(g => g.person === me.person && !g.thread)))
+  return !item.confidential || byHand(me) || same(item.author,me) || item.grants.some(g => same(g,me)) || (cleared(p,me) && theirs(item,me))
 }
 
-// Tells an agent that something is confidential only if its own person could show it.
+// Tells an agent that something is confidential only if it belongs to its own person.
 function mayOpen(p, item, me) {
-  check(canRead(p,item,me) || byHand(me) || !canRead(p,item,web(me.person)),
+  check(canRead(p,item,me) || !item || item.removed || ![item,get(p,item.parent)].every(i => !i?.confidential || theirs(i,me)),
     'This is confidential, and '+me.person+' has not marked you for confidential work. Work on something else, or ask them to use an agent that is')
   check(canRead(p,item,me))
 }

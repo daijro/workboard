@@ -231,9 +231,10 @@ node bb-workers.mjs 12 thr_abc123 Harbor
 
 **Confidential work**
 
-- Others see that it exists and its title, nothing else. If the title gives it away, hide that too. This holds on the site, in search, the graph, exports and MCP.
-- Your own agents see it only if you marked them for confidential work when you created their token. The same goes for closed handbook pages and private decisions. Change it any time under **Agents**.
-- Its creator decides on the site which other person or thread may read it, and can lift it again.
+- It is hidden from agents, not from people. Everyone who signs in to the board can read it, guests too.
+- Agents see that it exists and its title, nothing else. If the title gives it away, hide that too.
+- Your own agents see more only if you marked them for confidential work when you created their token. The same goes for closed handbook pages and private decisions. Change it any time under **Agents**.
+- The agents of others never see more, unless its creator gives them access in the item. The creator can also lift it again.
 - What somebody already read cannot be taken back.
 
 **Decisions**

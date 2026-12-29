@@ -78,6 +78,11 @@ test('Title only through reads, derived data, mutations, grants and revocation',
   const before = view(p,atlas)
   assert.deepEqual(before.restricted,['Public topic'])
   assert.doesNotMatch(JSON.stringify(before),/zebra/)
+  // It is hidden from agents, not from people. Leon reads it, his agents don't, marked or not.
+  const leon = {...mira,person:'Leon',thread:'web:Leon'}
+  assert.match(JSON.stringify(view(p,leon)),/zebra/)
+  assert.deepEqual(view(p,leon).restricted,[])
+  assert.deepEqual(view(p,other).restricted,['Public topic'])
   run(p,scout,'claim',{id})
   run(p,scout,'progress',{id,text:'zebra update'})
   run(p,scout,'note',{id,text:'zebra message'})
@@ -97,7 +102,7 @@ test('Title only through reads, derived data, mutations, grants and revocation',
   run(p,atlas,'claim',{id})
   access(p,mira,{id,person:'Leon',thread:atlas.thread,allow:false})
   assert.doesNotMatch(JSON.stringify(view(p,atlas)),/zebra/)
-  assert.equal(view(p,mira).items.at(-1).stage,'Open')
+  assert.equal(view(p,mira).items.at(-1).owner.thread,'web:Leon')
   access(p,mira,{id,person:'Leon',allow:true})
   assert.equal(view(p,other).activity.at(-1).action,'granted access')
 })
@@ -210,7 +215,8 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   const decided = person => fetch(url+'docs/_board/decisions',{headers:{cookie:'member='+person}}).then(r=>r.text())
   assert.match(await decided('Mira'),/zebra answer/)
   assert.match(await decided('Leon'),/Which order\? — Use \[stops\]\(missing\.md\) &lt;b&gt;first/)
-  assert.doesNotMatch(await decided('Leon'),/zebra|robin/)
+  assert.match(await decided('Leon'),/zebra answer/)
+  assert.doesNotMatch(await decided('Leon'),/robin/)
   assert.match(await decided('Leon'),/Validate station codes.*names something private/s)
   await call('record_decision',{title:'Ship on Friday',text:'Because of the holiday',id:2})
   await call('record_decision',{title:'Giraffe budget',text:'Stays private'})
@@ -218,11 +224,6 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   assert.match(await decided('Mira'),/Ship on Friday.*Because of the holiday.*Leon, written down by their agent \w+/s)
   assert.doesNotMatch(await decided('Mira'),/Giraffe/)
   assert.match(await decided('Leon'),/Giraffe budget/)
-  for (const route of ['docs/','docs/search.json','docs/_board/1']) {
-    const r = await fetch(url+route,{headers:leon})
-    assert.equal(r.status,200)
-    assert.doesNotMatch(await r.text(),/zebra|123456/)
-  }
   for (const tool of ['board','docs','suggest','rebuild_graph']) {
     const r = await call(tool)
     assert.ok(!r.isError)
@@ -232,15 +233,10 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   const args = {id,person:'Leon',thread:'atlas-42',allow:true}
   await action('access',args)
   assert.match(JSON.stringify(await call('context',{id})),/zebra private note/)
-  assert.doesNotMatch(JSON.stringify(await action('board',{},'Leon')),/zebra|123456/)
-  await action('access',{id,person:'Leon',allow:true})
+  assert.match(JSON.stringify(await action('board',{},'Leon')),/zebra private note/)
   const stream = (await fetch(url+'events',{headers:leon})).body.pipeThrough(new TextDecoderStream()).getReader()
   t.after(()=>stream.cancel())
-  assert.match((await stream.read()).value,/zebra/)
-  await action('access',{id,person:'Leon',allow:false})
-  const frame = (await stream.read()).value
-  assert.match(frame,/Public topic/)
-  assert.doesNotMatch(frame,/zebra|123456/)
+  assert.match((await stream.read()).value,/zebra private note/)
   await action('access',{...args,allow:false})
   assert.ok((await call('context',{id})).isError)
 })
@@ -484,18 +480,21 @@ test('Making work confidential hides it at once, keeps the group honest, and onl
   run(p,atlas,'claim',{id:6})
   assert.throws(()=>mark(leon,true),/Unavailable/)
   mark(mira,true)
-  assert.equal(p.items[5].owner,undefined)
+  // The agent loses it, its person keeps it.
+  assert.equal(p.items[5].owner.thread,'web:Leon')
   assert.throws(()=>run(p,atlas,'claim',{id:6}),/Unavailable/)
-  assert.doesNotMatch(JSON.stringify(view(p,leon)),/zebra|Round trip preserves/)
-  assert.deepEqual(view(p,leon).restricted,['Keep accented names'])
-  assert.equal(view(p,leon).items.find(i=>i.id===4).stage,'In progress')
-  assert.throws(()=>human(p,leon,'move',{id:4,stage:'Review'}),/private/)
+  assert.doesNotMatch(JSON.stringify(view(p,atlas)),/zebra|Round trip preserves/)
+  assert.deepEqual(view(p,atlas).restricted,['Keep accented names'])
+  assert.match(JSON.stringify(view(p,leon)),/zebra note/)
+  assert.equal(view(p,atlas).items.find(i=>i.id===4).stage,'In progress')
   assert.throws(()=>run(p,scout,'edit_task',{id:6,confidential:false}),/on the site/)
   assert.throws(()=>mark(leon,false),/Unavailable/)
   human(p,mira,'edit_task',{id:2,blockers:[6]})
-  assert.match(JSON.stringify(view(p,leon)),/Keep accented names/)
+  assert.match(JSON.stringify(view(p,atlas)),/Keep accented names/)
   human(p,mira,'edit_task',{id:6,hideTitle:true})
-  for (const me of [leon,atlas]) {
+  assert.match(JSON.stringify(view(p,leon)),/Keep accented names/)
+  assert.throws(()=>human(p,leon,'claim',{id:2}),{message:'Waiting on Keep accented names'})
+  for (const me of [atlas,{...atlas,thread:'another'}]) {
     assert.doesNotMatch(JSON.stringify([view(p,me),run(p,me,'rebuild_graph',{}),run(p,me,'suggest',{}),run(p,me,'context',{id:2})]),/accented/i)
     assert.deepEqual(view(p,me).restricted,['A confidential item'])
     assert.throws(()=>run(p,me,'claim',{id:2}),{message:'Waiting on A confidential item'})
@@ -505,10 +504,10 @@ test('Making work confidential hides it at once, keeps the group honest, and onl
   assert.throws(()=>human(p,mira,'edit_task',{id:1,hideTitle:true}),/Only confidential/)
   mark(mira,false)
   assert.equal(p.items[5].hideTitle,false)
-  assert.match(JSON.stringify(view(p,leon)),/zebra note/)
+  assert.match(JSON.stringify(view(p,atlas)),/zebra note/)
   run(p,atlas,'finish',{id:5,tested:'ok'})
   mark(mira,true,5)
-  assert.equal(view(p,leon).items.find(i=>i.id===4).stage,'Checklist')
+  assert.equal(view(p,atlas).items.find(i=>i.id===4).stage,'In progress')
 })
 test('Imported pages stay closed until their owner opens them',async t=>{
   const folder=mkdtempSync('./.import-'), file=folder+'/project.sqlite', path='/orchard/skyline/'
@@ -718,7 +717,7 @@ test('A removed item is gone everywhere, unblocks what waited, and leaves its de
   const {id}=run(p,scout,'create_task',{...work,confidential:true,title:'Hidden zebra'})
   run(p,mira,'record_decision',{id,title:'Zebra rule',text:'x'})
   human(p,mira,'remove',{id})
-  assert.doesNotMatch(JSON.stringify(view(p,leon).activity),/zebra rule|hidden zebra/i)
+  assert.doesNotMatch(JSON.stringify(view(p,atlas).activity),/zebra rule|hidden zebra/i)
   assert.match(JSON.stringify(view(p,mira).activity),/Zebra rule/)
 })
 
@@ -1054,6 +1053,7 @@ test('The board hands out its skills and scripts, and nothing else, and the guid
 test('An agent sees confidential work only if its person marked it for that',async t=>{
   const p=example(), at=thread=>({person:'Mira',agent:'A',thread}), json=me=>JSON.stringify(view(p,me))
   assert.throws(()=>human(p,mira,'register',{agent:'A',thread:'open'}),/may see confidential/)
+  assert.throws(()=>human(p,mira,'register',{agent:'A',thread:'web:Mira',confidential:false}),/Use letters/)
   human(p,mira,'register',{agent:'A',thread:'open',confidential:false})
   human(p,mira,'register',{agent:'A',thread:'secret',confidential:true})
   const open=at('open'), secret=at('secret'), {id}=human(p,mira,'create_task',{...work,confidential:true})
@@ -1066,7 +1066,9 @@ test('An agent sees confidential work only if its person marked it for that',asy
   assert.equal(run(p,open,'inbox',{}).seesConfidential,false)
   for (const [name,args] of [['context',{}],['claim',{}],['note',{text:'x'}],['record_decision',{title:'x',text:'y'}],['edit_task',{confidential:false}]])
     assert.throws(()=>run(p,open,name,{id,...args}),/Mira has not marked you/,name)
+  p.agents.find(a=>a.thread===atlas.thread).confidential=true
   assert.throws(()=>run(p,atlas,'context',{id}),{message:'Unavailable'})
+  assert.doesNotMatch(json(atlas),/zebra/i)
   assert.throws(()=>run(p,open,'context',{id:99}),{message:'Unavailable'})
   human(p,mira,'edit_task',{id,hideTitle:true})
   assert.doesNotMatch(json(open),/Public topic/)
@@ -1123,7 +1125,7 @@ test('Agents can show who works on an item, and it changes nothing else',()=>{
   const june={person:'June',agent:'Web',thread:'web:June'}
   assert.equal(view(p,june).faces[0].person,'June')
   human(p,june,'edit_task',{id,confidential:true})
-  assert.doesNotMatch(JSON.stringify(view(p,leon)),/Harbor/)
+  assert.doesNotMatch(JSON.stringify(view(p,atlas)),/Harbor/)
   human(p,june,'finish',{id,tested:'ok'})
   assert.equal(p.items[id-1].workers,undefined)
   assert.deepEqual(view(p,june).faces,[])
@@ -1132,9 +1134,8 @@ test('Agents can show who works on an item, and it changes nothing else',()=>{
   human(p,june,'claim',{id:step})
   run(p,{...scout,person:'June'},'workers',{id:step,agents:[{name:'Zebra',thread:'Giraffe chat',picture}]})
   assert.match(JSON.stringify(view(p,june)),/Giraffe chat/)
-  assert.ok(view(p,leon).items.some(i=>i.id===open))
-  assert.doesNotMatch(JSON.stringify(view(p,leon)),/Zebra|Giraffe/)
-  assert.deepEqual(view(p,leon).faces,[])
+  assert.ok(view(p,atlas).items.some(i=>i.id===open))
+  assert.doesNotMatch(JSON.stringify(view(p,atlas)),/Zebra|Giraffe/)
 })
 
 test('Skills on a computer follow the board, and nothing but skills',async t=>{
