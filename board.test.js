@@ -1635,6 +1635,11 @@ test('An answer from a colleague\'s own address joins its conversation, and noth
   const again=mailbox(db,{call,every:0})
   t.after(()=>again.close())
   assert.deepEqual(list(again,{real:true}).sort(),some)
+  // The same when the filter itself has changed since they were stored.
+  db.exec('UPDATE mails SET real=1-real')
+  const later=mailbox(db,{call,every:0})
+  t.after(()=>later.close())
+  assert.deepEqual(list(later,{real:true}).sort(),some)
 })
 
 test('A mail service that says an email does not exist is not taken for one that is down',async t=>{
@@ -1655,7 +1660,7 @@ test('The Real filter leaves out newsletters, receipts and automatic notices, by
   const from=(address,name='')=>({name,address})
   for (const [who,...texts] of [[from('ann@o.example','Ann'),'Order','Can we talk?'],[from('ann@dropbox.com'),'Hi','From a domain that only ends like another'],[from('ann@o.example'),'A new idea','Log in and confirm it. Your device is new']])
     assert.equal(real(who,...texts),true,who.address+texts)
-  for (const [who,...texts] of [[from('info@x.com'),'Hi'],[from('hi@mail.stripe.com'),'Hi'],[from('No-Reply@o.example'),'Hi'],[from('a@o.example','GitHub Notifications'),'Hi'],[from('invoice+statements@o.example'),'Hi'],
+  for (const [who,...texts] of [[from('info@x.com'),'Hi'],[from('hi@mail.stripe.com'),'Hi'],[from('sales@payproglobal.com'),'Hi'],[from('sales@paypro.com'),'Hi'],[from('No-Reply@o.example'),'Hi'],[from('a@o.example','GitHub Notifications'),'Hi'],[from('invoice+statements@o.example'),'Hi'],
     [from('a@o.example'),'Sale','Text','Footer: Unsubscribe'],[from('a@o.example'),'Your verification\ncode'],[from('a@o.example'),'Hi','If you don’t email me again'],[from('a@o.example'),'New login from Oslo']])
     assert.equal(real(who,...texts),false,who.address+texts)
 })

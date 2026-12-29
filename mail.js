@@ -44,7 +44,7 @@ export function split(text) {
 // It compares whole words, like a mail search does: x.com is not dropbox.com, and a line break or another apostrophe in between does not matter.
 const phrase = list => new RegExp(`(?<![\\p{L}\\p{N}])(${list.map(t => t.match(/[\p{L}\p{N}]+/gu).join('[^\\p{L}\\p{N}]+')).join('|')})(?![\\p{L}\\p{N}])`,'iu')
 const bulk = phrase(['unsubscribe',"don't email me again",'verification code','signed up to receive','subscription was renewed','new login','new device','confirm your email'])
-const robot = phrase(['ko-fi.com','noreply','no-reply','notification','notifications','venmo.com','invoice','amexgms','feedback','x.com','stripe.com'])
+const robot = phrase(['ko-fi.com','noreply','no-reply','notification','notifications','venmo.com','invoice','amexgms','feedback','x.com','stripe.com','paypro.com','payproglobal.com'])
 export const real = (from,...texts) => !robot.test(from.name+' '+from.address) && !bulk.test(texts.join('\n'))
 
 // Parses in a worker with little memory and little time. An email that breaks it is shown as unreadable, and the board goes on.
@@ -111,7 +111,13 @@ const attachments = (node,found = []) => {
 export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open = dial,call = ask,every = 60000} = {}) {
   db.exec(schema)
   if (!db.prepare('PRAGMA table_info(mails)').all().some(c => c.name === 'real')) db.exec('ALTER TABLE mails ADD COLUMN real INTEGER')
-  for (const m of db.prepare('SELECT * FROM mails WHERE real IS NULL').all()) db.prepare('UPDATE mails SET real=? WHERE id=?').run(Number(real(JSON.parse(m.sender),m.subject,m.text,m.quoted)),m.id)
+  // The filter may have changed since these were stored.
+  const sorted = []
+  for (const m of db.prepare('SELECT id,sender,subject,text,quoted,real FROM mails').iterate()) {
+    const now = Number(real(JSON.parse(m.sender),m.subject,m.text,m.quoted))
+    if (now !== m.real) sorted.push([now,m.id])
+  }
+  for (const change of sorted) db.prepare('UPDATE mails SET real=? WHERE id=?').run(...change)
   // Passwords are encrypted with a key that is not in the database, and so not in its backups.
   let key
   if (!keyFile) key = randomBytes(32)
@@ -156,8 +162,8 @@ export function mailbox(db,{keyFile,announce = () => {},attached = () => [],open
   function store(a,folder,uid,m,files) {
     const message = m.message || `<${uid}.${folder}@${a.address}>`, refs = [...new Set(m.refs)].filter(r => r !== message)
     const thread = m.thread || known.get(a.path,message)?.thread || refs.map(r => known.get(a.path,r)?.thread).find(Boolean) || refs[0] || message
-    const {text,quoted} = split(m.text), from = m.from || {name:'',address:'unknown'}
-    insert.run(a.path,a.id,folder,uid,message,thread,m.at,JSON.stringify(from),JSON.stringify({to:m.to,cc:m.cc}),m.subject,text.slice(0,50000),quoted.slice(0,50000),JSON.stringify(files),Number(real(from,m.subject,m.text)))
+    const [text,quoted] = Object.values(split(m.text)).map(part => part.slice(0,50000)), from = m.from || {name:'',address:'unknown'}
+    insert.run(a.path,a.id,folder,uid,message,thread,m.at,JSON.stringify(from),JSON.stringify({to:m.to,cc:m.cc}),m.subject,text,quoted,JSON.stringify(files),Number(real(from,m.subject,text,quoted)))
     // Answers may arrive before what they answer.
     if (thread !== message) adopt.run(thread,a.path,message)
   }
