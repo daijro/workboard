@@ -60,7 +60,7 @@ test('Two people race through MCP while the site watches', async t => {
   assert.equal((await b('claim',{id:1})).stage,'In progress')
 })
 
-import { run, view, access, expire, withNews } from './board.js'
+import { run, view, access, expire, inChat, withNews } from './board.js'
 import { example, demoAgents } from './demo.js'
 import { png } from './bb-workers.mjs'
 import { exchange } from './share.js'
@@ -106,6 +106,43 @@ test('Title only through reads, derived data, mutations, grants and revocation',
   access(p,mira,{id,person:'Leon',allow:true})
   assert.equal(view(p,other).activity.at(-1).action,'granted access')
 })
+test('A chat says with each call whether it is for confidential work, and nothing gets past a no',async t=>{
+  const p=example()
+  human(p,mira,'clearance',{thread:scout.thread,confidential:true})
+  const yes=inChat(scout,true), no=inChat(scout,undefined), {id}=run(p,no,'create_task',{...work,confidential:true})
+  human(p,mira,'edit_task',{id,hideTitle:true})
+  // Not even for the token that created it, holds it or was given access.
+  run(p,yes,'claim',{id})
+  human(p,mira,'note',{id,text:'zebra note'})
+  assert.match(JSON.stringify(view(p,yes)),/zebra note/)
+  assert.doesNotMatch(JSON.stringify([view(p,no),run(p,no,'suggest',{}),run(p,no,'rebuild_graph',{}),run(p,no,'docs',{})]),/zebra|Public topic/)
+  assert.deepEqual([view(p,yes).seesConfidential,view(p,no).seesConfidential],[true,false])
+  for (const [name,args] of [['context',{}],['progress',{text:'x'}],['note',{text:'x'}],['claim',{}],['record_decision',{title:'x',text:'y'}]]) assert.throws(()=>run(p,no,name,{id,...args}),/send isChatConfidential: true. Never send it just to get past this/,name)
+  // The claim stays with the token, and nothing about the chat is stored.
+  assert.equal(p.items[id-1].owner.thread,scout.thread)
+  assert.doesNotMatch(JSON.stringify([p.items[id-1],p.activity]),/"confidential":(true|false)}/)
+  // Saying yes does not help a token its person said no for, or somebody else's.
+  human(p,mira,'register',{agent:'A',thread:'open',confidential:false})
+  for (const me of [{person:'Mira',agent:'A',thread:'open'},atlas,{...atlas,thread:'another'}]) assert.doesNotMatch(JSON.stringify(view(p,inChat(me,true))),/zebra/)
+  assert.throws(()=>run(p,inChat({person:'Mira',agent:'A',thread:'open'},true),'context',{id}),/has not marked you/)
+  assert.throws(()=>run(p,inChat(atlas,false),'context',{id}),{message:'Unavailable'})
+})
+
+test('Chats that share a token do not read each other\'s news',()=>{
+  const p=example()
+  human(p,mira,'clearance',{thread:scout.thread,confidential:true})
+  const yes=inChat(scout,true), no=inChat(scout,false), {id}=run(p,yes,'create_task',{...work,confidential:true}), news=me=>run(p,me,'inbox',{}).unread.map(e=>[e.id,e.what,e.text,e.confidential])
+  news(yes); news(no)
+  human(p,mira,'note',{id,text:'zebra note'}); human(p,mira,'note',{id:1,text:'Open note'})
+  // The confidential chat works on. The one that leads still hears of both, and of the zebra only where to look.
+  assert.deepEqual(withNews(p,yes,{}).news.map(e=>e.text),['zebra note','Open note'])
+  assert.equal(withNews(p,yes,{}).news,undefined)
+  assert.deepEqual(run(p,no,'inbox',{peek:true}).unread.length,2)
+  assert.deepEqual(news(no),[[id,'comment',undefined,true],[1,'comment','Open note',undefined]])
+  assert.deepEqual(news(no),[])
+  assert.doesNotMatch(JSON.stringify(run(p,no,'inbox',{})),/zebra|Public topic/)
+})
+
 test('Parent privacy and partial checklists do not disclose hidden changes', () => {
   const p = example()
   const {id} = run(p,scout,'create_task',{...work,parent:1,confidential:true})
@@ -232,7 +269,9 @@ test('Private details stay out of web, docs, search, MCP and live updates after 
   assert.ok((await call('context',{id})).isError)
   const args = {id,person:'Leon',thread:'atlas-42',allow:true}
   await action('access',args)
-  assert.match(JSON.stringify(await call('context',{id})),/zebra private note/)
+  assert.match(JSON.stringify(await call('context',{id})),/send isChatConfidential: true/)
+  assert.match(JSON.stringify(await call('context',{id,isChatConfidential:true})),/zebra private note/)
+  assert.ok((await client.listTools()).tools.every(tool=>tool.inputSchema.properties.isChatConfidential))
   assert.match(JSON.stringify(await action('board',{},'Leon')),/zebra private note/)
   const stream = (await fetch(url+'events',{headers:leon})).body.pipeThrough(new TextDecoderStream()).getReader()
   t.after(()=>stream.cancel())

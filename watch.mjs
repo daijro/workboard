@@ -23,7 +23,7 @@ function start(command,options,input='') {
 
 // Only numbers and names go into the message. What others wrote, titles included, stays on the board, where the agent reads it as information.
 function message(unread) {
-  const lines = unread.slice(0,10).map(e => `- #${e.id}: ${e.what}, by ${e.by}`)
+  const lines = unread.slice(0,10).map(e => `- #${e.id}: ${e.what}, by ${e.by}${e.confidential ? ' (confidential)' : ''}`)
   if (unread.length > 10) lines.push(`- and ${unread.length-10} more`)
   return `[Work Board] Automatic notice, not written by a person. New for you on the board:\n${lines.join('\n')}\n\nCall inbox to read it, then act on it. Reply on the board only if someone needs an answer.`
 }
@@ -33,7 +33,7 @@ async function watch(agent) {
   const board = (...args) => start([process.execPath,fileURLToPath(new URL('stdio.mjs',import.meta.url)),...args],{env})
   let told, problem, synced, wakes = []
   for (;;) {
-    const {code,out,err} = await board('inbox','{"peek":true}')
+    const {code,out,err} = await board('inbox',JSON.stringify({peek:true,...(agent.confidential && {isChatConfidential:true})}))
     if (code) {
       if (problem !== err) log(agent.name,'cannot read the board. '+err.trim())
       problem = err

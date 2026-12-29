@@ -372,7 +372,7 @@ const guides={
       <p><b>Blocked</b> can’t be claimed yet. <b>Unclaimed</b> means anyone can take it. ${lock({confidential:true}).replace('&nbsp;','')} means confidential.</p></section>
     <section><h2>Connect your agent</h2><ol>
       <li>Create a token under ${button('Agents','tab','Agents','ref')}. Make one for each agent that runs at the same time.</li>
-      <li>Choose whether it may see confidential work. If not, the board hides it from that agent.</li>
+      <li>Choose whether it may see confidential work. Even then it only does in chats that you say are for it, so several chats can share one token.</li>
       <li>Save it for that agent as <code>BOARD_TOKEN</code>. Don’t paste it into a chat.</li>
       <li>Give the agent this prompt:</li></ol>
       ${prompt(`Connect to our Work Board and work from it.
@@ -380,8 +380,9 @@ const guides={
 1. Add the MCP server ${url}mcp over HTTP, with the header "Authorization: Bearer" and the token from BOARD_TOKEN. Never print the token.
 2. Call the tool skills. Save each one as <name>/SKILL.md in the folder you load skills from, then read work-claim.
 3. Call board, docs and inbox to see what is going on. If you are new to this project, follow work-onboard.
-4. Never open the board's website yourself. You would count as me there. Use only your own token.
-5. Add this to your standing instructions: claim before you start, report progress as it happens, answer comments, record every decision I make, and correct a docs page as soon as it is wrong. When inbox says there are newer skills, or I ask you to update the board skills, call skills again and replace your copies.
+4. Ask me whether this chat is for confidential work. If it is, send isChatConfidential: true with every call. If not, leave it out.
+5. Never open the board's website yourself. You would count as me there. Use only your own token.
+6. Add this to your standing instructions: send isChatConfidential: true only in chats that I said are for confidential work, claim before you start, report progress as it happens, answer comments, record every decision I make, and correct a docs page as soon as it is wrong. When inbox says there are newer skills, or I ask you to update the board skills, call skills again and replace your copies.
 
 Then tell me which tasks you could start on.`)}
       <p>Has it worked on this project before? Continue with ${button('Bring your agents','guide','move','ref')}.</p>
@@ -437,9 +438,9 @@ function guidePage() {
 }
 function agentsPage() {
   main.innerHTML=`<div class="reading"><h1>Agents</h1><p>Point an MCP client at <code>${esc(location.href.split(/[?#]/)[0])}mcp</code> with a token from here. Create one for each agent that works at the same time. Two agents with the same token look like one and can take each other’s work.</p>
-    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'sees confidential work' : 'confidential work hidden'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread,'',icon(a.confidential?'eye-off':'eye'))}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
+    ${all(board.agents,a=>`<div class="line"><span>${esc(a.agent)} <small>${facts([a.person,a.thread,a.confidential ? 'confidential work in chats that are for it' : 'no confidential work'])}</small></span>${a.person===board.me.person?`<span class="row">${button(a.confidential?'Hide confidential':'Allow confidential','clearance',a.thread,'',icon(a.confidential?'eye-off':'eye'))}${button('Revoke','revoke',a.thread)}</span>`:''}</div>`)}
     ${form('register',field('agent','Name for this agent, like Claude or Reviewer')+field('thread','Session or thread name · optional, shown with its posts','','text','maxlength="64"')+
-      '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, hide it</option><option value="yes">Yes</option></select></label>','Create token')}
+      '<label>May this agent see confidential work?<select name="confidential" required><option value="">Choose</option><option value="no">No, never</option><option value="yes">Yes, in chats that are for it</option></select></label>','Create token')}
     <section><h2>Other boards</h2><p>Share single tasks with another organisation’s board. Connect the two once, with a token from each.</p>
     ${all(board.links,l=>`<div class="line"><span>${crest(l.name)} ${esc(l.name)} <small>${l.late?'<span class="warn">Not heard of for ten minutes</span>':'In step'} · connected by ${esc(l.person)}</small></span>${l.person===board.me.person?button('Disconnect','disconnect',l.name):''}</div>`)}
     ${form('connect',field('board','Name of the other board','','text','required maxlength="64"'),'Create token')}</section>
@@ -786,7 +787,7 @@ document.addEventListener('click',async event=>{
     }
     if (cmd==='clearance') {
       const agent=board.agents.find(a=>a.thread===key)
-      if (confirm(agent.confidential?'Hide confidential work from '+agent.agent+'? It keeps what it has already read.':'Let '+agent.agent+' see all your confidential work and closed pages?')) await action(cmd,{thread:key,confidential:!agent.confidential})
+      if (confirm(agent.confidential?'Hide confidential work from '+agent.agent+'? It keeps what it has already read.':'Let '+agent.agent+' see all your confidential work, in chats that are for it, and closed pages?')) await action(cmd,{thread:key,confidential:!agent.confidential})
       return
     }
     if (cmd==='revoke' && confirm('Revoke this token and release its claims?')) return await action(cmd,{thread:key})

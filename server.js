@@ -14,18 +14,19 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { identify, linkFor, web, human, join as joinBoard } from './members.js'
 import { exchange } from './share.js'
 import { mailbox } from './mail.js'
-import { tools, instructions, check, byHand, cleared, seat, record, Refused, expire, run, view, withNews } from './board.js'
+import { Refused, byHand, check, expire, inChat, instructions, marked, record, run, seat, tools, view, withNews } from './board.js'
 import { handbook, navigation, renderPage, searchIndex } from './docs/render.mjs'
 import { example } from './demo.js'
 import { addPages, compilePages, editable, editDoc, placePages, readDoc } from './docs/import.mjs'
 import { z } from 'zod'
 
+const isChatConfidential = z.boolean().optional().describe('true only if your person or your brief said that this chat is for confidential work. Without it confidential work is left out')
 async function mcp(req, res, dispatch, payload) {
   const api = new McpServer({ name: 'work-board', version: '1.0.0' }, { instructions })
   for (const [name, [description, inputSchema]] of Object.entries(tools)) {
-    api.registerTool(name, { description, inputSchema }, args => {
+    api.registerTool(name, { description, inputSchema:{...inputSchema,isChatConfidential} }, ({isChatConfidential:confidential,...args}) => {
       try {
-        return { content: [{ type:'text', text:JSON.stringify(dispatch(name, args)) }] }
+        return { content: [{ type:'text', text:JSON.stringify(dispatch(name,args,confidential)) }] }
       } catch (e) {
         return { isError:true, content:[{ type:'text', text:e instanceof Refused ? e.message : 'Request failed' }] }
       }
@@ -206,7 +207,7 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
   // With sharedDocs the handbook belongs to all members alike.
   const common = path => projects[path].sharedDocs === true
   const pagesFor = (path,p,me) => db.prepare('SELECT route, meta, octet_length(html) AS size FROM pages WHERE path=?').all(path)
-    .filter(row => common(path) || byHand(me) || (p.pages?.person === me.person && cleared(p,me)) || p.pages?.open.includes(row.route))
+    .filter(row => common(path) || byHand(me) || (p.pages?.person === me.person && marked(p,me)) || p.pages?.open.includes(row.route))
 
   // Decisions change now and then, but every docs page needs them. So each person's last version is kept.
   const books = new Map()
@@ -343,8 +344,8 @@ export function serve({file=':memory:',shared,vite,accessKeys,whois=tailscaleLog
           return res.writeHead(302,{Location:path+'?next='+encodeURIComponent(route)}).end()
         return res.writeHead(401).end()
       }
-      const dispatch = (name,args) => transact(path,p => {
-        const me = identity(p)
+      const dispatch = (name,args,confidential) => transact(path,p => {
+        const known = identity(p), me = isMcp && known ? inChat(known,confidential) : known
         check(me && (!expires || expires > Date.now()))
         const result = perform(p,me,name,args)
         // A program may fetch the skills for the agent, who would then never see the news.

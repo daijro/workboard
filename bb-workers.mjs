@@ -1,5 +1,5 @@
 // Optional, for people whose agents run in bb. Shows who works on an item, with the names and faces of their souls.
-// node bb-workers.mjs 12 thr_abc Harbor   Threads, souls or plain names. Without any it clears them. BOARD_URL and BOARD_TOKEN as for stdio.mjs.
+// node bb-workers.mjs 12 thr_abc Harbor   Threads, souls or plain names. Without any it clears them. Add --confidential in a chat for confidential work. BOARD_URL and BOARD_TOKEN as for stdio.mjs.
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
@@ -27,7 +27,7 @@ export function png({size,background,pixels},scale = 4) {
 }
 
 if (import.meta.main) {
-  const [id,...who] = process.argv.slice(2)
+  const [id,...who] = process.argv.slice(2).filter(a => a !== '--confidential'), isChatConfidential = process.argv.includes('--confidential')
   const root = who.length && bb('plugin','list')?.plugins.find(p => p.id === 'souls')?.rootDir
   // The souls plugin draws the faces. Without it, or if a new version of it works differently, the board shows a logo or a plain icon.
   const draw = root && await import(pathToFileURL(root+'/portrait.ts')).then(m => m.drawPortrait,() => {})
@@ -40,5 +40,5 @@ if (import.meta.main) {
     try { picture = png(draw(soul.id,soul.emoji,soul.look ?? null)) } catch {}
     return {name:(soul?.name || title || name).slice(0,60),...(thread && {thread:(title || name).slice(0,120)}),...(app && {app}),picture}
   })
-  execFileSync(process.execPath,[fileURLToPath(new URL('stdio.mjs',import.meta.url)),'workers',JSON.stringify({id:Number(id),agents})],{stdio:'inherit'})
+  execFileSync(process.execPath,[fileURLToPath(new URL('stdio.mjs',import.meta.url)),'workers',JSON.stringify({id:Number(id),agents,isChatConfidential})],{stdio:'inherit'})
 }
